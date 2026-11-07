@@ -1,0 +1,60 @@
+<?php
+
+namespace App\Providers;
+
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Schema\AbstractAsset;
+use Doctrine\ORM\Configuration;
+use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Factory;
+use LaravelDoctrine\ORM\DoctrineManager;
+use LaravelDoctrine\ORM\Validation\DoctrinePresenceVerifier;
+
+class AppServiceProvider extends ServiceProvider
+{
+    /**
+     * Register any application services.
+     */
+    public function register(): void
+    {
+        // Make `unique` / `exists` validation rules query through Doctrine
+        // (e.g. 'unique:App\Entities\User,email'). laravel-doctrine's deferred
+        // provider gets overridden by Laravel's own validation provider.
+        $this->app->extend('validator', function (Factory $validator, $app) {
+            $validator->setPresenceVerifier(new DoctrinePresenceVerifier($app['registry']));
+
+            return $validator;
+        });
+    }
+
+    /**
+     * Bootstrap any application services.
+     */
+    public function boot(DoctrineManager $doctrine): void
+    {
+        // Laravel's infrastructure tables (cache, jobs, migrations, ...) live in the
+        // same database but are not Doctrine entities. Hide them from Doctrine's
+        // schema tools so schema:validate / schema:update never try to drop them.
+        //
+        // The Doctrine migrations version table is hidden as well, except while a
+        // doctrine:migrations:* command runs (it needs to read its own table).
+        $doctrine->extendAll(function (Configuration $configuration, Connection $connection): void {
+            $pattern = config('migrations.default.table_storage.schema_filter');
+            $versionTable = config('migrations.default.table_storage.table_name');
+            $command = $this->app->runningInConsole() ? ($_SERVER['argv'][1] ?? '') : '';
+            $isMigrationsCommand = str_starts_with($command, 'doctrine:migrations:');
+
+            $connection->getConfiguration()->setSchemaAssetsFilter(
+                static function (string|AbstractAsset $asset) use ($pattern, $versionTable, $isMigrationsCommand): bool {
+                    $name = $asset instanceof AbstractAsset ? $asset->getName() : $asset;
+
+                    if ($name === $versionTable) {
+                        return $isMigrationsCommand;
+                    }
+
+                    return (bool) preg_match($pattern, $name);
+                }
+            );
+        });
+    }
+}
