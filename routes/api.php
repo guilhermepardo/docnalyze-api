@@ -27,9 +27,15 @@ Route::post('upload', CloudinaryWebhookController::class)->name('cloudinary.uplo
 
 Route::prefix('files')->name('files.')->middleware('auth:api')->group(function () {
     Route::post('upload-signature', [FileController::class, 'uploadSignature'])->middleware('throttle:30,1')->name('upload-signature');
+    Route::patch('{fileId}', [FileController::class, 'move'])->whereUuid('fileId')->middleware('throttle:30,1')->name('move');
 });
 
-// Folders exist only in Cloudinary; {path} is relative to the user's root folder and may contain slashes.
+// Folders are stored in the database and mirrored to Cloudinary; {path} is relative to the user's root folder and may contain slashes.
+Route::prefix('folders')->name('folders.')->middleware('auth:api')->group(function () {
+    Route::get('/', [FolderController::class, 'index'])->name('index');
+    Route::get('{path}', [FolderController::class, 'show'])->where('path', '.+')->name('show');
+});
+
 Route::prefix('folders')->name('folders.')->middleware(['auth:api', 'throttle:30,1'])->group(function () {
     Route::post('/', [FolderController::class, 'store'])->name('store');
     Route::patch('{path}', [FolderController::class, 'update'])->where('path', '.+')->name('update');

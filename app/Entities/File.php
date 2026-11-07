@@ -27,6 +27,11 @@ class File implements JsonSerializable
     #[ORM\JoinColumn(name: 'user_id', nullable: false, onDelete: 'CASCADE')]
     private User $user;
 
+    /** Null when the file is in the user's root folder. */
+    #[ORM\ManyToOne(targetEntity: Folder::class)]
+    #[ORM\JoinColumn(name: 'folder_id', nullable: true, onDelete: 'CASCADE')]
+    private ?Folder $folder = null;
+
     #[ORM\Column(name: 'asset_id', type: Types::STRING, length: 64, unique: true)]
     private string $assetId;
 
@@ -105,6 +110,19 @@ class File implements JsonSerializable
         return $this->user;
     }
 
+    public function getFolder(): ?Folder
+    {
+        return $this->folder;
+    }
+
+    /**
+     * @param  ?Folder  $folder  Null for the user's root folder.
+     */
+    public function placeIn(?Folder $folder): void
+    {
+        $this->folder = $folder;
+    }
+
     public function getAssetId(): string
     {
         return $this->assetId;
@@ -156,13 +174,14 @@ class File implements JsonSerializable
     }
 
     /**
-     * @return array{id: string, user_id: string, asset_id: string, public_id: string, resource_type: string, original_filename: string, format: ?string, bytes: int, version: int, secure_url: string, created_at: string, updated_at: string}
+     * @return array{id: string, user_id: string, folder_id: ?string, asset_id: string, public_id: string, resource_type: string, original_filename: string, format: ?string, bytes: int, version: int, secure_url: string, created_at: string, updated_at: string}
      */
     public function jsonSerialize(): array
     {
         return [
             'id' => $this->id,
             'user_id' => $this->user->getId(),
+            'folder_id' => $this->folder?->getId(),
             'asset_id' => $this->assetId,
             'public_id' => $this->publicId,
             'resource_type' => $this->resourceType,

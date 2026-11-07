@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Cloudinary;
 
+use App\Entities\File;
 use App\Entities\User;
+use App\Services\Folders\FolderService;
 use Cloudinary\Api\ApiUtils;
-use Cloudinary\Api\Exception\AlreadyExists;
 use Cloudinary\Api\Exception\NotFound;
 use Cloudinary\Cloudinary;
 use Cloudinary\Utils;
@@ -39,14 +40,15 @@ class CloudinaryService
      * `use_filename=true` + `unique_filename=false` make the public ID the original file name
      * (no random suffix). Uploading a file with the same name again replaces the existing one.
      *
+     * @param  ?string  $path  Folder to upload into, relative to the user's root folder; null for the root folder.
      * @return array{upload_url: string, cloud_name: string, api_key: string, timestamp: int, folder: string, source: string, use_filename: bool, unique_filename: bool, signature: string}
      */
-    public function createUploadSignature(User $user): array
+    public function createUploadSignature(User $user, ?string $path = null): array
     {
         $cloud = $this->cloudinary->configuration->cloud;
 
         $signedParameters = [
-            'folder' => $this->folderFor($user),
+            'folder' => $path === null ? $this->folderFor($user) : $this->userFolderPath($user, $path),
             'source' => 'uw',
             'timestamp' => time(),
             'unique_filename' => 'false',
@@ -82,18 +84,12 @@ class CloudinaryService
      * Folder operations take paths relative to the user's root folder ({@see folderFor()}) and never
      * accept a full Cloudinary path, so a user can only ever act inside their own folder tree.
      *
-     * @throws AlreadyExists When the folder already exists.
+     * Cloudinary creates missing parent folders too, and answers 200 for a folder that already exists:
+     * callers check for existing folders themselves (see {@see FolderService}).
      */
     public function createFolder(User $user, string $path): void
     {
-        $fullPath = $this->userFolderPath($user, $path);
-
-        // Cloudinary answers 200 for a folder that already exists, so check first.
-        if ($this->folderExists($fullPath)) {
-            throw new AlreadyExists("Folder '{$path}' already exists.");
-        }
-
-        $this->cloudinary->adminApi()->createFolder($fullPath);
+        $this->cloudinary->adminApi()->createFolder($this->userFolderPath($user, $path));
     }
 
     /**
@@ -101,22 +97,30 @@ class CloudinaryService
      * Requires dynamic folder mode on the Cloudinary account.
      *
      * @throws NotFound When the folder does not exist.
-     * @throws AlreadyExists When the destination already exists.
      */
     public function renameFolder(User $user, string $path, string $newPath): void
     {
-        $fullPath = $this->userFolderPath($user, $path);
-        $newFullPath = $this->userFolderPath($user, $newPath);
+        $this->cloudinary->adminApi()->renameFolder(
+            $this->userFolderPath($user, $path),
+            $this->userFolderPath($user, $newPath),
+        );
+    }
 
-        if (! $this->folderExists($fullPath)) {
-            throw new NotFound("Folder '{$path}' not found.");
-        }
+    /**
+     * Move an uploaded file into another folder of the user's folder tree (null for the root folder).
+     * Requires dynamic folder mode: only the asset folder changes, so the public ID and URLs stay the same.
+     *
+     * @throws NotFound When the asset no longer exists in Cloudinary.
+     */
+    public function moveFile(File $file, ?string $path): void
+    {
+        $user = $file->getUser();
 
-        if ($this->folderExists($newFullPath)) {
-            throw new AlreadyExists("Folder '{$newPath}' already exists.");
-        }
-
-        $this->cloudinary->adminApi()->renameFolder($fullPath, $newFullPath);
+        $this->cloudinary->adminApi()->update($file->getPublicId(), [
+            'resource_type' => $file->getResourceType(),
+            'type' => 'upload',
+            'asset_folder' => $path === null ? $this->folderFor($user) : $this->userFolderPath($user, $path),
+        ]);
     }
 
     /**
@@ -139,17 +143,6 @@ class CloudinaryService
         }
 
         $adminApi->deleteFolder($fullPath);
-    }
-
-    private function folderExists(string $fullPath): bool
-    {
-        try {
-            $this->cloudinary->adminApi()->subFolders($fullPath, ['max_results' => 1]);
-
-            return true;
-        } catch (NotFound) {
-            return false;
-        }
     }
 
     private function userFolderPath(User $user, string $path): string
@@ -197,6 +190,23 @@ class CloudinaryService
         $userId = Str::before(substr($folder, strlen($prefix)), '/');
 
         return Str::isUuid($userId) ? $userId : null;
+    }
+
+    /**
+     * The path of an asset folder relative to the user's root folder: null for the root folder itself,
+     * for folders outside it, and for folder names this API would not accept (created outside the app).
+     */
+    public function pathInUserFolder(User $user, string $folder): ?string
+    {
+        $prefix = $this->folderFor($user).'/';
+
+        if (! str_starts_with($folder, $prefix)) {
+            return null;
+        }
+
+        $path = substr($folder, strlen($prefix));
+
+        return mb_strlen($path) <= 255 && preg_match(self::FOLDER_PATH_PATTERN, $path) === 1 ? $path : null;
     }
 
     private function usersFolder(): string

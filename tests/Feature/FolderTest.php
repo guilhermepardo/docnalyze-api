@@ -2,8 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Entities\File;
+use App\Entities\Folder;
 use App\Entities\User;
 use App\Services\Cloudinary\CloudinaryService;
+use App\Services\Folders\FolderService;
 use Cloudinary\Cloudinary;
 use GuzzleHttp\Client;
 use GuzzleHttp\Psr7\Response;
@@ -150,13 +153,94 @@ class FolderTest extends TestCase
         return 'docnalyze/users/'.$user->getId();
     }
 
+    /**
+     * Create a folder (and its missing parents) both in the database and in the fake Cloudinary account.
+     */
+    private function createFolder(User $user, string $path): Folder
+    {
+        $this->addFolder($this->rootOf($user).'/'.$path);
+        $folder = $this->app->make(FolderService::class)->findOrCreate($user, $path);
+        $this->em()->flush();
+
+        return $folder;
+    }
+
+    private function createFile(User $user, ?Folder $folder, string $name): File
+    {
+        $file = new File($user, Str::random(32));
+        $file->placeIn($folder);
+        $file->updateFromUpload($name, 'image', $name, 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/'.$name.'.pdf');
+        $this->em()->persist($file);
+        $this->em()->flush();
+
+        return $file;
+    }
+
+    private function findFolder(User $user, string $path): ?Folder
+    {
+        $this->em()->clear();
+
+        return $this->em()->getRepository(Folder::class)->findOneBy(['user' => $user->getId(), 'path' => $path]);
+    }
+
     public function test_folder_endpoints_require_a_token(): void
     {
+        $this->getJson('/api/folders')->assertUnauthorized();
+        $this->getJson('/api/folders/invoices')->assertUnauthorized();
         $this->postJson('/api/folders', ['path' => 'invoices'])->assertUnauthorized();
         $this->patchJson('/api/folders/invoices', ['new_path' => 'bills'])->assertUnauthorized();
         $this->deleteJson('/api/folders/invoices')->assertUnauthorized();
 
         $this->assertSame(0, $this->cloudinaryRequestCount);
+    }
+
+    public function test_root_folder_lists_top_level_folders_then_files_in_one_list_sorted_by_name(): void
+    {
+        $user = $this->createUser();
+        $this->createFolder($user, 'photos');
+        $invoices = $this->createFolder($user, 'invoices');
+        $this->createFolder($user, 'invoices/2026');
+        $this->createFile($user, null, 'resume');
+        $this->createFile($user, $invoices, 'nested-file');
+        $this->cloudinaryRequestCount = 0;
+
+        $this->withToken(auth('api')->login($user))
+            ->getJson('/api/folders')
+            ->assertOk()
+            ->assertJsonPath('folder', null)
+            ->assertJsonPath('items.*.type', ['folder', 'folder', 'file'])
+            ->assertJsonPath('items.*.name', ['invoices', 'photos', 'resume']);
+
+        $this->assertSame(0, $this->cloudinaryRequestCount);
+    }
+
+    public function test_folder_lists_its_direct_subfolders_and_files_in_one_list(): void
+    {
+        $user = $this->createUser();
+        $invoices = $this->createFolder($user, 'invoices');
+        $this->createFolder($user, 'invoices/2026/q1');
+        $this->createFile($user, $invoices, 'receipt');
+        $this->createFile($user, null, 'resume');
+
+        $this->withToken(auth('api')->login($user))
+            ->getJson('/api/folders/invoices')
+            ->assertOk()
+            ->assertJsonPath('folder.id', $invoices->getId())
+            ->assertJsonPath('folder.path', 'invoices')
+            ->assertJsonPath('items.*.type', ['folder', 'file'])
+            ->assertJsonPath('items.*.name', ['2026', 'receipt'])
+            ->assertJsonPath('items.0.path', 'invoices/2026')
+            ->assertJsonPath('items.0.parent_id', $invoices->getId())
+            ->assertJsonPath('items.1.folder_id', $invoices->getId());
+    }
+
+    public function test_empty_root_folder_and_missing_folder_are_listed_as_empty(): void
+    {
+        $user = $this->createUser();
+        $token = auth('api')->login($user);
+
+        $this->withToken($token)->getJson('/api/folders')->assertOk()->assertExactJson(['folder' => null, 'items' => []]);
+        $this->withToken($token)->getJson('/api/folders/missing')->assertOk()->assertExactJson(['folder' => null, 'items' => []]);
     }
 
     public function test_user_creates_a_nested_folder_inside_their_root_folder(): void
@@ -170,16 +254,24 @@ class FolderTest extends TestCase
             ->assertJsonPath('folder.name', '2026');
 
         $this->assertContains($this->rootOf($user).'/invoices/2026', $this->folders);
+
+        $folder = $this->findFolder($user, 'invoices/2026');
+        $this->assertNotNull($folder);
+        $this->assertSame('invoices', $folder->getParent()?->getPath());
+        $this->assertNull($folder->getParent()->getParent());
     }
 
     public function test_creating_an_existing_folder_is_a_conflict(): void
     {
         $user = $this->createUser();
-        $this->folders[] = $this->rootOf($user).'/invoices';
+        $this->createFolder($user, 'invoices');
+        $this->cloudinaryRequestCount = 0;
 
         $this->withToken(auth('api')->login($user))
             ->postJson('/api/folders', ['path' => 'invoices'])
             ->assertConflict();
+
+        $this->assertSame(0, $this->cloudinaryRequestCount);
     }
 
     #[DataProvider('invalidFolderPaths')]
@@ -212,29 +304,45 @@ class FolderTest extends TestCase
         ];
     }
 
-    public function test_user_renames_a_folder_together_with_its_subfolders(): void
+    public function test_user_moves_a_folder_together_with_its_subfolders_and_files(): void
     {
         $user = $this->createUser();
         $root = $this->rootOf($user);
-        array_push($this->folders, $root, $root.'/invoices', $root.'/invoices/2026');
+        $invoices = $this->createFolder($user, 'invoices');
+        $this->createFolder($user, 'invoices/2026/q1');
+        $this->createFolder($user, 'invoices_old');
+        $file = $this->createFile($user, $invoices, 'receipt');
 
         $this->withToken(auth('api')->login($user))
             ->patchJson('/api/folders/invoices', ['new_path' => 'archive/bills'])
             ->assertOk()
-            ->assertJsonPath('folder.path', 'archive/bills');
+            ->assertJsonPath('folder.id', $invoices->getId())
+            ->assertJsonPath('folder.path', 'archive/bills')
+            ->assertJsonPath('folder.name', 'bills');
 
         $this->assertContains($root.'/archive/bills/2026', $this->folders);
         $this->assertNotContains($root.'/invoices', $this->folders);
+
+        $this->assertNull($this->findFolder($user, 'invoices'));
+        $this->assertSame('archive', $this->findFolder($user, 'archive/bills')?->getParent()?->getPath());
+        $this->assertSame('archive/bills', $this->findFolder($user, 'archive/bills/2026')?->getParent()?->getPath());
+        $this->assertNotNull($this->findFolder($user, 'archive/bills/2026/q1'));
+        $this->assertNotNull($this->findFolder($user, 'invoices_old'));
+        $this->assertSame($invoices->getId(), $this->em()->find(File::class, $file->getId())?->getFolder()?->getId());
     }
 
     public function test_renaming_fails_when_the_folder_is_missing_or_the_destination_exists(): void
     {
         $user = $this->createUser();
-        array_push($this->folders, $this->rootOf($user).'/invoices', $this->rootOf($user).'/bills');
+        $this->createFolder($user, 'invoices');
+        $this->createFolder($user, 'bills');
         $token = auth('api')->login($user);
+        $this->cloudinaryRequestCount = 0;
 
         $this->withToken($token)->patchJson('/api/folders/missing', ['new_path' => 'other'])->assertNotFound();
         $this->withToken($token)->patchJson('/api/folders/invoices', ['new_path' => 'bills'])->assertConflict();
+
+        $this->assertSame(0, $this->cloudinaryRequestCount);
     }
 
     public function test_a_folder_cannot_be_moved_into_itself(): void
@@ -250,44 +358,56 @@ class FolderTest extends TestCase
     public function test_user_deletes_an_empty_folder(): void
     {
         $user = $this->createUser();
-        $this->folders[] = $this->rootOf($user).'/invoices';
+        $this->createFolder($user, 'invoices');
 
         $this->withToken(auth('api')->login($user))
             ->deleteJson('/api/folders/invoices')
             ->assertNoContent();
 
         $this->assertNotContains($this->rootOf($user).'/invoices', $this->folders);
+        $this->assertNull($this->findFolder($user, 'invoices'));
     }
 
     public function test_deleting_a_folder_with_subfolders_or_files_is_a_conflict(): void
     {
         $user = $this->createUser();
         $root = $this->rootOf($user);
-        array_push($this->folders, $root.'/invoices', $root.'/invoices/2026', $root.'/photos');
-        $this->assetFolders[] = $root.'/photos';
+        $this->createFolder($user, 'invoices/2026');
+        $this->createFile($user, $this->createFolder($user, 'photos'), 'beach');
+        $this->createFolder($user, 'pending');
+        // An upload Cloudinary already has but whose webhook has not been recorded yet.
+        $this->assetFolders[] = $root.'/pending';
         $token = auth('api')->login($user);
 
         $this->withToken($token)->deleteJson('/api/folders/invoices')->assertConflict();
         $this->withToken($token)->deleteJson('/api/folders/photos')->assertConflict();
+        $this->withToken($token)->deleteJson('/api/folders/pending')->assertConflict();
 
         $this->assertContains($root.'/invoices/2026', $this->folders);
         $this->assertContains($root.'/photos', $this->folders);
+        $this->assertNotNull($this->findFolder($user, 'invoices'));
+        $this->assertNotNull($this->findFolder($user, 'photos'));
+        $this->assertNotNull($this->findFolder($user, 'pending'));
     }
 
-    public function test_user_cannot_change_folders_in_another_users_root_folder(): void
+    public function test_user_cannot_see_or_change_another_users_folders(): void
     {
         $owner = $this->createUser('owner@example.com');
         $otherUser = $this->createUser('other@example.com');
-        $this->folders[] = $this->rootOf($owner).'/invoices';
+        $this->createFolder($owner, 'invoices');
+        $this->createFile($owner, null, 'resume');
         $token = auth('api')->login($otherUser);
 
+        $this->withToken($token)->getJson('/api/folders')->assertOk()->assertJsonCount(0, 'items');
+        $this->withToken($token)->getJson('/api/folders/invoices')->assertOk()->assertExactJson(['folder' => null, 'items' => []]);
         $this->withToken($token)->deleteJson('/api/folders/invoices')->assertNotFound();
         $this->withToken($token)->patchJson('/api/folders/invoices', ['new_path' => 'mine'])->assertNotFound();
 
-        $this->assertSame([$this->rootOf($owner).'/invoices'], $this->folders);
+        $this->assertContains($this->rootOf($owner).'/invoices', $this->folders);
+        $this->assertNotNull($this->findFolder($owner, 'invoices'));
     }
 
-    public function test_cloudinary_rate_limit_is_reported_as_too_many_requests(): void
+    public function test_cloudinary_rate_limit_is_reported_as_too_many_requests_and_nothing_is_stored(): void
     {
         $user = $this->createUser();
         $this->isRateLimited = true;
@@ -295,5 +415,7 @@ class FolderTest extends TestCase
         $this->withToken(auth('api')->login($user))
             ->postJson('/api/folders', ['path' => 'invoices'])
             ->assertTooManyRequests();
+
+        $this->assertNull($this->findFolder($user, 'invoices'));
     }
 }

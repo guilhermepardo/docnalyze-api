@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Entities\Folder;
 use App\Entities\User;
 use Illuminate\Support\Facades\Hash;
 use Tests\Concerns\RefreshDoctrineSchema;
@@ -47,5 +48,35 @@ class FileUploadSignatureTest extends TestCase
         $expectedSignature = sha1('folder=docnalyze/users/'.$user->getId().'&source=uw&timestamp='.$response->json('timestamp').'&unique_filename=false&use_filename=true'.'test-secret');
 
         $this->assertSame($expectedSignature, $response->json('signature'));
+    }
+
+    public function test_upload_signature_can_target_one_of_the_users_folders(): void
+    {
+        $user = new User('Jane', 'jane@example.com', Hash::make('secret-password'));
+        $this->em()->persist($user);
+        $this->em()->persist(new Folder($user, null, 'invoices'));
+        $this->em()->flush();
+
+        $response = $this->withToken(auth('api')->login($user))
+            ->postJson('/api/files/upload-signature', ['folder' => 'invoices'])
+            ->assertOk()
+            ->assertJsonPath('folder', 'docnalyze/users/'.$user->getId().'/invoices');
+
+        $expectedSignature = sha1('folder=docnalyze/users/'.$user->getId().'/invoices&source=uw&timestamp='.$response->json('timestamp').'&unique_filename=false&use_filename=true'.'test-secret');
+
+        $this->assertSame($expectedSignature, $response->json('signature'));
+    }
+
+    public function test_upload_signature_for_a_missing_or_invalid_folder_is_refused(): void
+    {
+        $user = new User('Jane', 'jane@example.com', Hash::make('secret-password'));
+        $this->em()->persist($user);
+        $this->em()->flush();
+        $token = auth('api')->login($user);
+
+        $this->withToken($token)->postJson('/api/files/upload-signature', ['folder' => 'missing'])->assertNotFound();
+        $this->withToken($token)->postJson('/api/files/upload-signature', ['folder' => '../other-user'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('folder');
     }
 }

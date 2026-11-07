@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Entities\File;
+use App\Entities\Folder;
 use App\Entities\User;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Testing\TestResponse;
@@ -100,13 +101,45 @@ class CloudinaryUploadWebhookTest extends TestCase
             ->assertJsonPath('file.user_id', $user->getId());
     }
 
-    public function test_upload_into_a_subfolder_of_the_users_root_folder_is_stored_for_that_user(): void
+    public function test_upload_into_the_users_root_folder_has_no_folder(): void
     {
         $user = $this->createUser();
 
-        $this->sendWebhook($this->uploadNotification('docnalyze/users/'.$user->getId().'/invoices/2026'))
+        $this->sendWebhook($this->uploadNotification('docnalyze/users/'.$user->getId()))
+            ->assertCreated()
+            ->assertJsonPath('file.folder_id', null);
+    }
+
+    public function test_upload_into_an_existing_subfolder_is_placed_in_that_folder(): void
+    {
+        $user = $this->createUser();
+        $folder = new Folder($user, null, 'invoices');
+        $this->em()->persist($folder);
+        $this->em()->flush();
+
+        $this->sendWebhook($this->uploadNotification('docnalyze/users/'.$user->getId().'/invoices'))
+            ->assertCreated()
+            ->assertJsonPath('file.user_id', $user->getId())
+            ->assertJsonPath('file.folder_id', $folder->getId());
+
+        $this->assertCount(1, $this->em()->getRepository(Folder::class)->findAll());
+    }
+
+    public function test_upload_into_a_folder_created_outside_the_app_adds_it_to_the_folder_tree(): void
+    {
+        $user = $this->createUser();
+
+        $response = $this->sendWebhook($this->uploadNotification('docnalyze/users/'.$user->getId().'/invoices/2026'))
             ->assertCreated()
             ->assertJsonPath('file.user_id', $user->getId());
+
+        $this->em()->clear();
+        $folder = $this->em()->getRepository(Folder::class)->findOneBy(['path' => 'invoices/2026']);
+
+        $this->assertNotNull($folder);
+        $this->assertSame($folder->getId(), $response->json('file.folder_id'));
+        $this->assertSame('invoices', $folder->getParent()?->getPath());
+        $this->assertSame($user->getId(), $folder->getUser()->getId());
     }
 
     public function test_redelivered_or_overwritten_upload_updates_the_existing_file(): void

@@ -7,6 +7,7 @@ use App\Entities\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Cloudinary\UploadNotificationRequest;
 use App\Services\Cloudinary\CloudinaryService;
+use App\Services\Folders\FolderService;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
 
@@ -21,6 +22,7 @@ class CloudinaryWebhookController extends Controller
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly CloudinaryService $cloudinary,
+        private readonly FolderService $folders,
     ) {}
 
     public function __invoke(UploadNotificationRequest $request): JsonResponse
@@ -44,6 +46,10 @@ class CloudinaryWebhookController extends Controller
             $file = new File($user, $assetId);
             $this->em->persist($file);
         }
+
+        // Folders created directly in Cloudinary are added to the user's folder tree here.
+        $folderPath = $this->cloudinary->pathInUserFolder($user, $request->folder());
+        $file->placeIn($folderPath === null ? null : $this->folders->findOrCreate($user, $folderPath));
 
         $file->updateFromUpload(
             publicId: $request->string('public_id')->toString(),

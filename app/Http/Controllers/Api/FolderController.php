@@ -2,13 +2,18 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Entities\File;
+use App\Entities\Folder;
 use App\Entities\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Folders\CreateFolderRequest;
 use App\Http\Requests\Folders\DeleteFolderRequest;
 use App\Http\Requests\Folders\RenameFolderRequest;
-use App\Services\Cloudinary\CloudinaryService;
+use App\Http\Requests\Folders\ShowFolderRequest;
 use App\Services\Cloudinary\FolderNotEmptyException;
+use App\Services\Folders\FolderAlreadyExistsException;
+use App\Services\Folders\FolderNotFoundException;
+use App\Services\Folders\FolderService;
 use Closure;
 use Cloudinary\Api\Exception\AlreadyExists;
 use Cloudinary\Api\Exception\NotFound;
@@ -16,22 +21,43 @@ use Cloudinary\Api\Exception\RateLimited;
 use Illuminate\Http\JsonResponse;
 
 /**
- * Folders live only in Cloudinary, under the authenticated user's root folder. Every path is
- * relative to that root, so users can only create, rename and delete folders they own.
+ * The authenticated user's folder tree. Every path is relative to the user's root folder, so users
+ * can only see and change folders they own.
  */
 class FolderController extends Controller
 {
-    public function __construct(private readonly CloudinaryService $cloudinary) {}
+    public function __construct(private readonly FolderService $folders) {}
+
+    /**
+     * Contents of the user's root folder.
+     */
+    public function index(): JsonResponse
+    {
+        return response()->json($this->contents(null));
+    }
+
+    /**
+     * A folder with its direct subfolders and files. A path that does not exist is listed as empty.
+     */
+    public function show(ShowFolderRequest $request): JsonResponse
+    {
+        $folder = $this->folders->find($this->user(), $request->string('path')->toString());
+
+        if ($folder === null) {
+            return response()->json(['folder' => null, 'items' => []]);
+        }
+
+        return response()->json($this->contents($folder));
+    }
 
     public function store(CreateFolderRequest $request): JsonResponse
     {
         $path = $request->string('path')->toString();
 
-        return $this->callCloudinary(function () use ($path): JsonResponse {
-            $this->cloudinary->createFolder($this->user(), $path);
-
-            return response()->json(['folder' => $this->folder($path)], 201);
-        });
+        return $this->handleFolderErrors(fn (): JsonResponse => response()->json(
+            ['folder' => $this->folders->create($this->user(), $path)],
+            201,
+        ));
     }
 
     public function update(RenameFolderRequest $request): JsonResponse
@@ -39,46 +65,60 @@ class FolderController extends Controller
         $path = $request->string('path')->toString();
         $newPath = $request->string('new_path')->toString();
 
-        return $this->callCloudinary(function () use ($path, $newPath): JsonResponse {
-            $this->cloudinary->renameFolder($this->user(), $path, $newPath);
-
-            return response()->json(['folder' => $this->folder($newPath)]);
-        });
+        return $this->handleFolderErrors(fn (): JsonResponse => response()->json(
+            ['folder' => $this->folders->rename($this->user(), $path, $newPath)],
+        ));
     }
 
     public function destroy(DeleteFolderRequest $request): JsonResponse
     {
         $path = $request->string('path')->toString();
 
-        return $this->callCloudinary(function () use ($path): JsonResponse {
-            $this->cloudinary->deleteFolder($this->user(), $path);
+        return $this->handleFolderErrors(function () use ($path): JsonResponse {
+            $this->folders->delete($this->user(), $path);
 
             return response()->json(status: 204);
         });
     }
 
     /**
+     * A folder (null for the root folder) and its direct subfolders and files in one list: folders
+     * first, then files, each sorted by name. Every item has a `type` (`folder` or `file`) and a `name`.
+     *
+     * @return array{folder: ?Folder, items: list<array<string, mixed>>}
+     */
+    private function contents(?Folder $folder): array
+    {
+        $folderItems = array_map(
+            fn (Folder $subfolder): array => ['type' => 'folder', ...$subfolder->jsonSerialize()],
+            $this->folders->subfoldersOf($this->user(), $folder),
+        );
+
+        $fileItems = array_map(
+            fn (File $file): array => ['type' => 'file', 'name' => $file->getOriginalFilename(), ...$file->jsonSerialize()],
+            $this->folders->filesIn($this->user(), $folder),
+        );
+
+        return [
+            'folder' => $folder,
+            'items' => [...$folderItems, ...$fileItems],
+        ];
+    }
+
+    /**
      * @param  Closure(): JsonResponse  $action
      */
-    private function callCloudinary(Closure $action): JsonResponse
+    private function handleFolderErrors(Closure $action): JsonResponse
     {
         try {
             return $action();
-        } catch (NotFound) {
+        } catch (FolderNotFoundException|NotFound) {
             return response()->json(['message' => 'Folder not found.'], 404);
-        } catch (AlreadyExists|FolderNotEmptyException $exception) {
+        } catch (FolderAlreadyExistsException|AlreadyExists|FolderNotEmptyException $exception) {
             return response()->json(['message' => $exception->getMessage()], 409);
         } catch (RateLimited) {
             return response()->json(['message' => 'Cloudinary rate limit reached. Try again later.'], 429);
         }
-    }
-
-    /**
-     * @return array{path: string, name: string}
-     */
-    private function folder(string $path): array
-    {
-        return ['path' => $path, 'name' => basename($path)];
     }
 
     private function user(): User
