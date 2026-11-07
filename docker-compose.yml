@@ -34,3 +34,10 @@ services:
 
 volumes:
   mysql-data:
+
+# Fixed subnet outside 172.16.0.0/12, so Docker never overlaps the Hyper-V Default Switch network.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24

@@ -1,6 +1,9 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CloudinaryWebhookController;
+use App\Http\Controllers\Api\FileController;
+use App\Http\Controllers\Api\FolderController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => response()->json([
@@ -17,4 +20,18 @@ Route::prefix('auth')->name('auth.')->group(function () {
         Route::post('refresh', [AuthController::class, 'refresh'])->name('refresh');
         Route::post('logout', [AuthController::class, 'logout'])->name('logout');
     });
+});
+
+// Cloudinary upload webhook: authenticated by its signature (see UploadNotificationRequest), not a JWT.
+Route::post('upload', CloudinaryWebhookController::class)->name('cloudinary.upload');
+
+Route::prefix('files')->name('files.')->middleware('auth:api')->group(function () {
+    Route::post('upload-signature', [FileController::class, 'uploadSignature'])->middleware('throttle:30,1')->name('upload-signature');
+});
+
+// Folders exist only in Cloudinary; {path} is relative to the user's root folder and may contain slashes.
+Route::prefix('folders')->name('folders.')->middleware(['auth:api', 'throttle:30,1'])->group(function () {
+    Route::post('/', [FolderController::class, 'store'])->name('store');
+    Route::patch('{path}', [FolderController::class, 'update'])->where('path', '.+')->name('update');
+    Route::delete('{path}', [FolderController::class, 'destroy'])->where('path', '.+')->name('destroy');
 });
