@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Entities;
 
+use App\Entities\Concerns\HasUuid;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 use Illuminate\Contracts\Auth\Authenticatable as AuthenticatableContract;
@@ -19,12 +20,8 @@ use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 class User implements AuthenticatableContract, CanResetPasswordContract, JsonSerializable, JWTSubject
 {
     use Authenticatable;
+    use HasUuid;
     use Notifiable;
-
-    #[ORM\Id]
-    #[ORM\GeneratedValue]
-    #[ORM\Column(type: 'bigint', options: ['unsigned' => true])]
-    private ?int $id = null;
 
     #[ORM\Column(type: 'string', length: 255)]
     private string $name;
@@ -46,6 +43,7 @@ class User implements AuthenticatableContract, CanResetPasswordContract, JsonSer
      */
     public function __construct(string $name, string $email, string $password)
     {
+        $this->generateId();
         $this->name = $name;
         $this->email = $email;
         $this->password = $password;
@@ -63,11 +61,6 @@ class User implements AuthenticatableContract, CanResetPasswordContract, JsonSer
     public function onPreUpdate(): void
     {
         $this->updatedAt = new DateTimeImmutable;
-    }
-
-    public function getId(): ?int
-    {
-        return $this->id;
     }
 
     public function getName(): string
@@ -136,7 +129,7 @@ class User implements AuthenticatableContract, CanResetPasswordContract, JsonSer
     /**
      * Notifications are routed by Laravel through this key; required by Notifiable.
      */
-    public function getKey(): ?int
+    public function getKey(): string
     {
         return $this->id;
     }

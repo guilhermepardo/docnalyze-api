@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Entities\User;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshDoctrineSchema;
 use Tests\TestCase;
 
@@ -33,6 +34,8 @@ class AuthTest extends TestCase
             ->assertJsonStructure(['access_token', 'token_type', 'expires_in', 'user' => ['id', 'name', 'email']])
             ->assertJsonPath('user.email', 'jane@example.com')
             ->assertJsonMissingPath('user.password');
+
+        $this->assertTrue(Str::isUuid($response->json('user.id')));
 
         $this->assertNotNull($this->em()->getRepository(User::class)->findOneBy(['email' => 'jane@example.com']));
     }

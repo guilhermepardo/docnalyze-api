@@ -22,7 +22,7 @@ class RegisterRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             // Doctrine presence verifier: unique:<Entity FQCN>,<field>
             'email' => ['required', 'string', 'email', 'max:255', 'unique:'.User::class.',email'],
-            'password' => ['required', 'string', 'confirmed', Password::defaults()],
+            'password' => ['required', 'string', Password::defaults()],
         ];
     }
 }
