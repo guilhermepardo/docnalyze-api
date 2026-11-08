@@ -1,0 +1,120 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Entities\File;
+use App\Entities\FileShare;
+use App\Entities\User;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Files\ShareFileRequest;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\ORM\EntityManagerInterface;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Arr;
+
+/**
+ * Who can view a file besides its owner. Only the owner manages a file's shares; users it is shared
+ * with get its signed URL from `GET /files/{fileId}/url`.
+ */
+class FileShareController extends Controller
+{
+    public function __construct(private readonly EntityManagerInterface $em) {}
+
+    /**
+     * Users one of the owner's files is shared with, oldest share first.
+     */
+    public function index(string $fileId): JsonResponse
+    {
+        $file = $this->findOwnFile($fileId);
+
+        if ($file === null) {
+            return response()->json(['message' => 'File not found.'], 404);
+        }
+
+        return response()->json([
+            'shares' => array_values($this->em->getRepository(FileShare::class)->findBy(['file' => $file], ['createdAt' => 'ASC'])),
+        ]);
+    }
+
+    public function store(ShareFileRequest $request, string $fileId): JsonResponse
+    {
+        $file = $this->findOwnFile($fileId);
+
+        if ($file === null) {
+            return response()->json(['message' => 'File not found.'], 404);
+        }
+
+        /** @var User $recipient */
+        $recipient = $this->em->getRepository(User::class)->findOneBy(['email' => $request->string('email')->toString()]);
+
+        if ($recipient->getId() === $this->user()->getId()) {
+            return response()->json(['message' => 'You cannot share a file with yourself.'], 422);
+        }
+
+        if ($this->em->getRepository(FileShare::class)->findOneBy(['file' => $file, 'user' => $recipient]) !== null) {
+            return response()->json(['message' => 'The file is already shared with this user.'], 409);
+        }
+
+        $share = new FileShare($file, $recipient);
+
+        try {
+            $this->em->persist($share);
+            $this->em->flush();
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['message' => 'The file is already shared with this user.'], 409);
+        }
+
+        return response()->json(['share' => $share], 201);
+    }
+
+    /**
+     * Revoke a user's access to one of the owner's files. Signed URLs already handed out stay valid until they expire.
+     */
+    public function destroy(string $fileId, string $userId): JsonResponse
+    {
+        $file = $this->findOwnFile($fileId);
+        $share = $file === null ? null : $this->em->getRepository(FileShare::class)->findOneBy(['file' => $file, 'user' => $userId]);
+
+        if ($share === null) {
+            return response()->json(['message' => 'Share not found.'], 404);
+        }
+
+        $this->em->remove($share);
+        $this->em->flush();
+
+        return response()->json(status: 204);
+    }
+
+    /**
+     * Files other users shared with the authenticated user, newest share first. The permanent
+     * `secure_url` is left out so access ends when the share is revoked; use the signed URL instead.
+     */
+    public function sharedWithMe(): JsonResponse
+    {
+        $shares = $this->em->getRepository(FileShare::class)->findBy(['user' => $this->user()], ['createdAt' => 'DESC']);
+
+        return response()->json([
+            'files' => array_map(function (FileShare $share): array {
+                $file = $share->getFile();
+                $owner = $file->getUser();
+
+                return [
+                    ...Arr::except($file->jsonSerialize(), ['secure_url', 'user_id', 'folder_id']),
+                    'owner' => ['id' => $owner->getId(), 'name' => $owner->getName(), 'email' => $owner->getEmail()],
+                    'shared_at' => $share->getCreatedAt()->format(DATE_ATOM),
+                ];
+            }, $shares),
+        ]);
+    }
+
+    private function findOwnFile(string $fileId): ?File
+    {
+        return $this->em->getRepository(File::class)->findOneBy(['id' => $fileId, 'user' => $this->user()]);
+    }
+
+    private function user(): User
+    {
+        /** @var User */
+        return auth('api')->user();
+    }
+}

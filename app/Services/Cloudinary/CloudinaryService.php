@@ -11,6 +11,7 @@ use Cloudinary\Api\ApiUtils;
 use Cloudinary\Api\Exception\NotFound;
 use Cloudinary\Cloudinary;
 use Cloudinary\Utils;
+use DateTimeImmutable;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -103,6 +104,24 @@ class CloudinaryService
         $this->cloudinary->adminApi()->renameFolder(
             $this->userFolderPath($user, $path),
             $this->userFolderPath($user, $newPath),
+        );
+    }
+
+    /**
+     * A signed link that opens the file in the browser until `$expiresAt`. It is signed locally with
+     * the API secret (no Cloudinary request), and Cloudinary rejects it once it has expired.
+     */
+    public function signedFileUrl(File $file, DateTimeImmutable $expiresAt): string
+    {
+        return $this->cloudinary->uploadApi()->privateDownloadUrl(
+            $file->getPublicId(),
+            // `raw` uploads have no format: their public ID already ends with the file extension.
+            (string) $file->getFormat(),
+            [
+                'resource_type' => $file->getResourceType(),
+                'type' => 'upload',
+                'expires_at' => $expiresAt->getTimestamp(),
+            ],
         );
     }
 

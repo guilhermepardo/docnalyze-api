@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CloudinaryWebhookController;
 use App\Http\Controllers\Api\FileController;
+use App\Http\Controllers\Api\FileShareController;
 use App\Http\Controllers\Api\FolderController;
 use Illuminate\Support\Facades\Route;
 
@@ -27,6 +28,12 @@ Route::post('upload', CloudinaryWebhookController::class)->name('cloudinary.uplo
 
 Route::prefix('files')->name('files.')->middleware('auth:api')->group(function () {
     Route::post('upload-signature', [FileController::class, 'uploadSignature'])->middleware('throttle:30,1')->name('upload-signature');
+    Route::get('shared', [FileShareController::class, 'sharedWithMe'])->name('shared');
+    Route::get('{fileId}/url', [FileController::class, 'signedUrl'])->whereUuid('fileId')->name('signed-url');
+    // Only the file's owner manages who it is shared with.
+    Route::get('{fileId}/shares', [FileShareController::class, 'index'])->whereUuid('fileId')->name('shares.index');
+    Route::post('{fileId}/shares', [FileShareController::class, 'store'])->whereUuid('fileId')->middleware('throttle:30,1')->name('shares.store');
+    Route::delete('{fileId}/shares/{userId}', [FileShareController::class, 'destroy'])->whereUuid(['fileId', 'userId'])->middleware('throttle:30,1')->name('shares.destroy');
     Route::patch('{fileId}', [FileController::class, 'move'])->whereUuid('fileId')->middleware('throttle:30,1')->name('move');
 });
 

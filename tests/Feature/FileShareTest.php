@@ -1,0 +1,179 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Entities\File;
+use App\Entities\FileShare;
+use App\Entities\User;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshDoctrineSchema;
+use Tests\TestCase;
+
+class FileShareTest extends TestCase
+{
+    use RefreshDoctrineSchema;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config([
+            'services.cloudinary.url' => 'cloudinary://test-key:test-secret@test-cloud',
+            'services.cloudinary.folder' => 'docnalyze',
+        ]);
+    }
+
+    private function createUser(string $email): User
+    {
+        $user = new User(Str::before($email, '@'), $email, Hash::make('secret-password'));
+        $this->em()->persist($user);
+        $this->em()->flush();
+
+        return $user;
+    }
+
+    private function createFile(User $user): File
+    {
+        $file = new File($user, Str::random(32));
+        $file->updateFromUpload('docnalyze/users/'.$user->getId().'/contract', 'image', 'contract', 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/contract.pdf');
+        $this->em()->persist($file);
+        $this->em()->flush();
+
+        return $file;
+    }
+
+    private function share(File $file, User $user): FileShare
+    {
+        $share = new FileShare($file, $user);
+        $this->em()->persist($share);
+        $this->em()->flush();
+
+        return $share;
+    }
+
+    private function token(User $user): string
+    {
+        return auth('api')->login($user);
+    }
+
+    private function shareCount(): int
+    {
+        $this->em()->clear();
+
+        return count($this->em()->getRepository(FileShare::class)->findAll());
+    }
+
+    public function test_share_routes_require_a_token(): void
+    {
+        $fileId = Str::uuid7();
+
+        $this->getJson('/api/files/shared')->assertUnauthorized();
+        $this->getJson("/api/files/{$fileId}/shares")->assertUnauthorized();
+        $this->postJson("/api/files/{$fileId}/shares", ['email' => 'bob@example.com'])->assertUnauthorized();
+        $this->deleteJson("/api/files/{$fileId}/shares/".Str::uuid7())->assertUnauthorized();
+    }
+
+    public function test_owner_shares_a_file_and_the_recipient_gets_its_signed_url(): void
+    {
+        $owner = $this->createUser('jane@example.com');
+        $recipient = $this->createUser('bob@example.com');
+        $file = $this->createFile($owner);
+
+        $this->withToken($this->token($owner))
+            ->postJson("/api/files/{$file->getId()}/shares", ['email' => 'bob@example.com'])
+            ->assertCreated()
+            ->assertJsonPath('share.file_id', $file->getId())
+            ->assertJsonPath('share.user.id', $recipient->getId())
+            ->assertJsonPath('share.user.email', 'bob@example.com');
+
+        $this->assertSame(1, $this->shareCount());
+
+        $this->withToken($this->token($recipient))
+            ->getJson("/api/files/{$file->getId()}/url")
+            ->assertOk()
+            ->assertJsonStructure(['url', 'expires_at']);
+    }
+
+    public function test_owner_lists_who_a_file_is_shared_with(): void
+    {
+        $owner = $this->createUser('jane@example.com');
+        $file = $this->createFile($owner);
+        $this->share($file, $this->createUser('bob@example.com'));
+        $this->share($file, $this->createUser('ann@example.com'));
+
+        $this->withToken($this->token($owner))
+            ->getJson("/api/files/{$file->getId()}/shares")
+            ->assertOk()
+            ->assertJsonCount(2, 'shares')
+            ->assertJsonPath('shares.0.user.email', 'bob@example.com')
+            ->assertJsonPath('shares.1.user.email', 'ann@example.com');
+    }
+
+    public function test_sharing_is_refused_for_unknown_users_the_owner_and_duplicates(): void
+    {
+        $owner = $this->createUser('jane@example.com');
+        $file = $this->createFile($owner);
+        $this->share($file, $this->createUser('bob@example.com'));
+        $url = "/api/files/{$file->getId()}/shares";
+        $token = $this->token($owner);
+
+        $this->withToken($token)->postJson($url, ['email' => 'nobody@example.com'])->assertUnprocessable()->assertJsonValidationErrors('email');
+        $this->withToken($token)->postJson($url, ['email' => 'jane@example.com'])->assertUnprocessable();
+        $this->withToken($token)->postJson($url, ['email' => 'bob@example.com'])->assertConflict();
+
+        $this->assertSame(1, $this->shareCount());
+    }
+
+    public function test_only_the_owner_manages_a_files_shares(): void
+    {
+        $owner = $this->createUser('jane@example.com');
+        $recipient = $this->createUser('bob@example.com');
+        $file = $this->createFile($owner);
+        $this->share($file, $recipient);
+        $token = $this->token($recipient);
+
+        $this->withToken($token)->getJson("/api/files/{$file->getId()}/shares")->assertNotFound();
+        $this->withToken($token)->postJson("/api/files/{$file->getId()}/shares", ['email' => 'jane@example.com'])->assertNotFound();
+        $this->withToken($token)->deleteJson("/api/files/{$file->getId()}/shares/{$recipient->getId()}")->assertNotFound();
+
+        $this->assertSame(1, $this->shareCount());
+    }
+
+    public function test_revoked_users_no_longer_get_the_signed_url(): void
+    {
+        $owner = $this->createUser('jane@example.com');
+        $recipient = $this->createUser('bob@example.com');
+        $file = $this->createFile($owner);
+        $this->share($file, $recipient);
+
+        $this->withToken($this->token($owner))
+            ->deleteJson("/api/files/{$file->getId()}/shares/{$recipient->getId()}")
+            ->assertNoContent();
+
+        $this->assertSame(0, $this->shareCount());
+
+        $this->withToken($this->token($recipient))
+            ->getJson("/api/files/{$file->getId()}/url")
+            ->assertNotFound();
+    }
+
+    public function test_user_lists_files_shared_with_them_without_the_permanent_url(): void
+    {
+        $owner = $this->createUser('jane@example.com');
+        $recipient = $this->createUser('bob@example.com');
+        $sharedFile = $this->createFile($owner);
+        $this->createFile($owner);
+        $this->share($sharedFile, $recipient);
+
+        $this->withToken($this->token($recipient))
+            ->getJson('/api/files/shared')
+            ->assertOk()
+            ->assertJsonCount(1, 'files')
+            ->assertJsonPath('files.0.id', $sharedFile->getId())
+            ->assertJsonPath('files.0.owner.email', 'jane@example.com')
+            ->assertJsonMissingPath('files.0.secure_url');
+
+        $this->withToken($this->token($owner))->getJson('/api/files/shared')->assertOk()->assertJsonCount(0, 'files');
+    }
+}

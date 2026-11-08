@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Entities\File;
+use App\Entities\FileShare;
 use App\Entities\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\MoveFileRequest;
@@ -12,11 +13,15 @@ use App\Services\Folders\FolderNotFoundException;
 use App\Services\Folders\FolderService;
 use Cloudinary\Api\Exception\NotFound;
 use Cloudinary\Api\Exception\RateLimited;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
 
 class FileController extends Controller
 {
+    /** How long a signed file URL stays valid. */
+    private const int SIGNED_URL_TTL_SECONDS = 600;
+
     public function __construct(
         private readonly CloudinaryService $cloudinary,
         private readonly FolderService $folders,
@@ -36,11 +41,30 @@ class FileController extends Controller
     }
 
     /**
+     * A signed, short-lived link to view a file in the browser, for its owner and for users it is shared with.
+     */
+    public function signedUrl(string $fileId): JsonResponse
+    {
+        $file = $this->findUsersFile($fileId) ?? $this->findFileSharedWithUser($fileId);
+
+        if ($file === null) {
+            return response()->json(['message' => 'File not found.'], 404);
+        }
+
+        $expiresAt = new DateTimeImmutable('+'.self::SIGNED_URL_TTL_SECONDS.' seconds');
+
+        return response()->json([
+            'url' => $this->cloudinary->signedFileUrl($file, $expiresAt),
+            'expires_at' => $expiresAt->format(DATE_ATOM),
+        ]);
+    }
+
+    /**
      * Move one of the user's files into another folder, or to the root folder when `folder` is null.
      */
     public function move(MoveFileRequest $request, string $fileId): JsonResponse
     {
-        $file = $this->em->getRepository(File::class)->findOneBy(['id' => $fileId, 'user' => $this->user()]);
+        $file = $this->findUsersFile($fileId);
 
         if ($file === null) {
             return response()->json(['message' => 'File not found.'], 404);
@@ -57,6 +81,22 @@ class FileController extends Controller
         } catch (RateLimited) {
             return response()->json(['message' => 'Cloudinary rate limit reached. Try again later.'], 429);
         }
+    }
+
+    /**
+     * The file with this ID, or null when it does not exist or belongs to another user.
+     */
+    private function findUsersFile(string $fileId): ?File
+    {
+        return $this->em->getRepository(File::class)->findOneBy(['id' => $fileId, 'user' => $this->user()]);
+    }
+
+    /**
+     * Another user's file with this ID, or null when it does not exist or is not shared with the user.
+     */
+    private function findFileSharedWithUser(string $fileId): ?File
+    {
+        return $this->em->getRepository(FileShare::class)->findOneBy(['file' => $fileId, 'user' => $this->user()])?->getFile();
     }
 
     private function user(): User
