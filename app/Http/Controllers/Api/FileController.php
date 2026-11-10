@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Entities\File;
+use App\Entities\FileAccess;
 use App\Entities\FileShare;
+use App\Entities\Folder;
+use App\Entities\FolderAccess;
 use App\Entities\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\MoveFileRequest;
@@ -16,6 +19,7 @@ use Cloudinary\Api\Exception\RateLimited;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class FileController extends Controller
 {
@@ -42,8 +46,9 @@ class FileController extends Controller
 
     /**
      * A signed, short-lived link to view a file in the browser, for its owner and for users it is shared with.
+     * Each link handed out is recorded as a file access.
      */
-    public function signedUrl(string $fileId): JsonResponse
+    public function signedUrl(Request $request, string $fileId): JsonResponse
     {
         $file = $this->findUsersFile($fileId) ?? $this->findFileSharedWithUser($fileId);
 
@@ -52,9 +57,12 @@ class FileController extends Controller
         }
 
         $expiresAt = new DateTimeImmutable('+'.self::SIGNED_URL_TTL_SECONDS.' seconds');
+        $url = $this->cloudinary->signedFileUrl($file, $expiresAt);
+
+        $this->recordAccess($file, $request);
 
         return response()->json([
-            'url' => $this->cloudinary->signedFileUrl($file, $expiresAt),
+            'url' => $url,
             'expires_at' => $expiresAt->format(DATE_ATOM),
         ]);
     }
@@ -81,6 +89,21 @@ class FileController extends Controller
         } catch (RateLimited) {
             return response()->json(['message' => 'Cloudinary rate limit reached. Try again later.'], 429);
         }
+    }
+
+    /**
+     * Record the user's access to the file, and as activity in its folder and every folder above it.
+     */
+    private function recordAccess(File $file, Request $request): void
+    {
+        $user = $this->em->getReference(User::class, $this->user()->getId());
+        $this->em->persist(new FileAccess($file, $user, $request->ip(), $request->userAgent()));
+
+        if ($file->getFolder() !== null) {
+            $this->folders->recordActivity($file->getFolder(), fn (Folder $pathFolder): FolderAccess => FolderAccess::fileAccessed($pathFolder, $user, $file));
+        }
+
+        $this->em->flush();
     }
 
     /**

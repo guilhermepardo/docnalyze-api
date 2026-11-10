@@ -83,20 +83,34 @@ class FolderController extends Controller
 
     /**
      * A folder (null for the root folder) and its direct subfolders and files in one list: folders
-     * first, then files, each sorted by name. Every item has a `type` (`folder` or `file`) and a `name`.
+     * first, then files, each sorted by name. Every item has a `type` (`folder` or `file`), a `name`
+     * and a `last_interaction` (null when nobody has interacted with it yet).
      *
      * @return array{folder: ?Folder, items: list<array<string, mixed>>}
      */
     private function contents(?Folder $folder): array
     {
+        $subfolders = $this->folders->subfoldersOf($this->user(), $folder);
+        $files = $this->folders->filesIn($this->user(), $folder);
+        $lastInteractions = $this->folders->lastInteractions($subfolders, $files);
+
         $folderItems = array_map(
-            fn (Folder $subfolder): array => ['type' => 'folder', ...$subfolder->jsonSerialize()],
-            $this->folders->subfoldersOf($this->user(), $folder),
+            fn (Folder $subfolder): array => [
+                'type' => 'folder',
+                ...$subfolder->jsonSerialize(),
+                'last_interaction' => $lastInteractions[$subfolder->getId()] ?? null,
+            ],
+            $subfolders,
         );
 
         $fileItems = array_map(
-            fn (File $file): array => ['type' => 'file', 'name' => $file->getOriginalFilename(), ...$file->jsonSerialize()],
-            $this->folders->filesIn($this->user(), $folder),
+            fn (File $file): array => [
+                'type' => 'file',
+                'name' => $file->getOriginalFilename(),
+                ...$file->jsonSerialize(),
+                'last_interaction' => $lastInteractions[$file->getId()] ?? null,
+            ],
+            $files,
         );
 
         return [

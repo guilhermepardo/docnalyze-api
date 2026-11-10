@@ -3,6 +3,11 @@
 namespace Tests\Feature;
 
 use App\Entities\File;
+use App\Entities\FileAccess;
+use App\Entities\FileShare;
+use App\Entities\Folder;
+use App\Entities\FolderAccess;
+use App\Entities\FolderAccessType;
 use App\Entities\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Hash;
@@ -105,5 +110,71 @@ class FileSignedUrlTest extends TestCase
 
         $this->withToken($token)->getJson('/api/files/'.$file->getId().'/url')->assertNotFound()->assertJsonMissingPath('url');
         $this->withToken($token)->getJson('/api/files/'.Str::uuid7().'/url')->assertNotFound();
+
+        $this->assertSame([], $this->em()->getRepository(FileAccess::class)->findAll());
+    }
+
+    public function test_each_signed_url_is_recorded_as_a_file_access(): void
+    {
+        $owner = $this->createUser('owner@example.com');
+        $file = $this->createFile($owner);
+        $viewer = $this->createUser('viewer@example.com');
+        $this->em()->persist(new FileShare($file, $viewer));
+        $this->em()->flush();
+
+        $this->withToken(auth('api')->login($owner))
+            ->withHeader('User-Agent', 'OwnerBrowser/1.0')
+            ->getJson('/api/files/'.$file->getId().'/url')
+            ->assertOk();
+        $this->withToken(auth('api')->login($viewer))
+            ->withHeader('User-Agent', 'ViewerBrowser/1.0')
+            ->getJson('/api/files/'.$file->getId().'/url')
+            ->assertOk();
+
+        $this->em()->clear();
+        $accesses = $this->em()->getRepository(FileAccess::class)->findBy(['file' => $file->getId()], ['accessedAt' => 'ASC', 'id' => 'ASC']);
+
+        $this->assertCount(2, $accesses);
+        $this->assertSame([$owner->getId(), $viewer->getId()], array_map(fn (FileAccess $access): string => $access->getUser()->getId(), $accesses));
+        $this->assertSame(['OwnerBrowser/1.0', 'ViewerBrowser/1.0'], array_map(fn (FileAccess $access): ?string => $access->getUserAgent(), $accesses));
+        $this->assertSame('127.0.0.1', $accesses[0]->getIpAddress());
+        $this->assertEqualsWithDelta(time(), $accesses[0]->getAccessedAt()->getTimestamp(), 5);
+        $this->assertSame([], $this->em()->getRepository(FolderAccess::class)->findAll(), 'A file in the root folder records no folder activity.');
+    }
+
+    public function test_accessing_a_file_records_activity_in_its_folder_and_every_folder_above_it(): void
+    {
+        $owner = $this->createUser('owner@example.com');
+        $invoices = new Folder($owner, null, 'invoices');
+        $year = new Folder($owner, $invoices, '2026');
+        $sibling = new Folder($owner, $invoices, '2025');
+        $otherUsersFolder = new Folder($this->createUser('other@example.com'), null, 'invoices');
+        foreach ([$invoices, $year, $sibling, $otherUsersFolder] as $folder) {
+            $this->em()->persist($folder);
+        }
+        $file = $this->createFile($owner);
+        $file->placeIn($year);
+        $this->em()->flush();
+
+        $viewer = $this->createUser('viewer@example.com');
+        $this->em()->persist(new FileShare($file, $viewer));
+        $this->em()->flush();
+
+        $this->withToken(auth('api')->login($viewer))->getJson('/api/files/'.$file->getId().'/url')->assertOk();
+
+        $this->em()->clear();
+        $folderAccesses = $this->em()->getRepository(FolderAccess::class)->findAll();
+        $folderIds = array_map(fn (FolderAccess $access): string => $access->getFolder()->getId(), $folderAccesses);
+        sort($folderIds);
+        $expectedFolderIds = [$invoices->getId(), $year->getId()];
+        sort($expectedFolderIds);
+
+        $this->assertSame($expectedFolderIds, $folderIds);
+        foreach ($folderAccesses as $folderAccess) {
+            $this->assertSame(FolderAccessType::FileAccessed, $folderAccess->getType());
+            $this->assertSame($viewer->getId(), $folderAccess->getUser()->getId());
+            $this->assertSame($file->getId(), $folderAccess->getFile()?->getId());
+            $this->assertNull($folderAccess->getMovedFolder());
+        }
     }
 }

@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Entities\File;
 use App\Entities\Folder;
+use App\Entities\FolderAccess;
+use App\Entities\FolderAccessType;
 use App\Entities\User;
 use App\Services\Cloudinary\CloudinaryService;
 use Cloudinary\Cloudinary;
@@ -112,6 +114,23 @@ class FileMoveTest extends TestCase
         ]], $this->assetUpdates);
     }
 
+    public function test_moving_a_file_records_activity_in_the_target_folder_and_every_folder_above_it(): void
+    {
+        $user = $this->createUser();
+        $invoices = $this->createFolder($user, null, 'invoices');
+        $year = $this->createFolder($user, $invoices, '2026');
+        $file = $this->createFile($user, $this->createFolder($user, null, 'inbox'));
+
+        $this->withToken(auth('api')->login($user))
+            ->patchJson('/api/files/'.$file->getId(), ['folder' => 'invoices/2026'])
+            ->assertOk();
+
+        $this->assertEqualsCanonicalizing([
+            [$invoices->getId(), FolderAccessType::FileMoved, $user->getId(), $file->getId()],
+            [$year->getId(), FolderAccessType::FileMoved, $user->getId(), $file->getId()],
+        ], $this->folderActivity());
+    }
+
     public function test_user_moves_a_file_back_to_the_root_folder(): void
     {
         $user = $this->createUser();
@@ -124,6 +143,7 @@ class FileMoveTest extends TestCase
 
         $this->assertNull($this->folderIdOf($file));
         $this->assertSame('docnalyze/users/'.$user->getId(), $this->assetUpdates[0]['parameters']['asset_folder']);
+        $this->assertSame([], $this->folderActivity(), 'Moving to the root folder records no folder activity.');
     }
 
     public function test_moving_a_file_into_the_folder_it_is_already_in_does_not_call_cloudinary(): void
@@ -136,6 +156,22 @@ class FileMoveTest extends TestCase
             ->assertOk();
 
         $this->assertSame([], $this->assetUpdates);
+        $this->assertSame([], $this->folderActivity(), 'A file that does not move records no folder activity.');
+    }
+
+    /**
+     * Recorded folder activity as [folder ID, type, user ID, file ID] rows.
+     *
+     * @return list<array{0: string, 1: FolderAccessType, 2: string, 3: ?string}>
+     */
+    private function folderActivity(): array
+    {
+        $this->em()->clear();
+
+        return array_map(
+            fn (FolderAccess $access): array => [$access->getFolder()->getId(), $access->getType(), $access->getUser()->getId(), $access->getFile()?->getId()],
+            $this->em()->getRepository(FolderAccess::class)->findAll(),
+        );
     }
 
     public function test_moving_into_a_missing_folder_is_not_found(): void
