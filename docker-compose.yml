@@ -32,6 +32,15 @@ services:
       mysql:
         condition: service_healthy
 
+  pdfviewer:
+    image: syncfusion/pdfviewer-server:latest
+    container_name: docnalyze-pdfviewer
+    restart: unless-stopped
+    ports:
+      - "${FORWARD_PDFVIEWER_PORT:-6001}:80"
+    environment:
+      SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
+
 volumes:
   mysql-data:
 

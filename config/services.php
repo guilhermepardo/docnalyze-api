@@ -19,6 +19,10 @@ return [
         'folder' => env('CLOUDINARY_FOLDER', 'docnalyze'),
     ],
 
+    'pdfviewer' => [
+        'url' => env('PDFVIEWER_URL', 'http://localhost:6001'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

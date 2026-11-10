@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\CloudinaryWebhookController;
 use App\Http\Controllers\Api\FileController;
 use App\Http\Controllers\Api\FileShareController;
 use App\Http\Controllers\Api\FolderController;
+use App\Http\Controllers\Api\PdfViewerProxyController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => response()->json([
@@ -36,6 +37,9 @@ Route::prefix('files')->name('files.')->middleware('auth:api')->group(function (
     Route::delete('{fileId}/shares/{userId}', [FileShareController::class, 'destroy'])->whereUuid(['fileId', 'userId'])->middleware('throttle:30,1')->name('shares.destroy');
     Route::patch('{fileId}', [FileController::class, 'move'])->whereUuid('fileId')->middleware('throttle:30,1')->name('move');
 });
+
+// Syncfusion PDF Viewer client's serviceUrl; each {action} (Load, RenderPdfPages, ...) is forwarded to the PDF Viewer server.
+Route::post('pdfviewer/{action}', PdfViewerProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('pdfviewer');
 
 // Folders are stored in the database and mirrored to Cloudinary; {path} is relative to the user's root folder and may contain slashes.
 Route::prefix('folders')->name('folders.')->middleware('auth:api')->group(function () {
