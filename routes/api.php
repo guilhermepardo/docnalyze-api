@@ -6,6 +6,8 @@ use App\Http\Controllers\Api\FileController;
 use App\Http\Controllers\Api\FileShareController;
 use App\Http\Controllers\Api\FolderController;
 use App\Http\Controllers\Api\PdfViewerProxyController;
+use App\Http\Controllers\Api\SpreadsheetProxyController;
+use App\Http\Controllers\Api\WordProcessorProxyController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => response()->json([
@@ -40,6 +42,12 @@ Route::prefix('files')->name('files.')->middleware('auth:api')->group(function (
 
 // Syncfusion PDF Viewer client's serviceUrl; each {action} (Load, RenderPdfPages, ...) is forwarded to the PDF Viewer server.
 Route::post('pdfviewer/{action}', PdfViewerProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('pdfviewer');
+
+// Syncfusion Document Editor client's serviceUrl; each {action} (Import, SystemClipboard, ...) is forwarded to the Word Processor server.
+Route::post('word-processor/{action}', WordProcessorProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('word-processor');
+
+// Syncfusion Spreadsheet client's openUrl/saveUrl; each {action} (open, save) is forwarded to the Spreadsheet server.
+Route::post('spreadsheet/{action}', SpreadsheetProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('spreadsheet');
 
 // Folders are stored in the database and mirrored to Cloudinary; {path} is relative to the user's root folder and may contain slashes.
 Route::prefix('folders')->name('folders.')->middleware('auth:api')->group(function () {
