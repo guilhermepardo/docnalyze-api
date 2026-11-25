@@ -32,5 +32,40 @@ services:
       mysql:
         condition: service_healthy
 
+  pdfviewer:
+    image: syncfusion/pdfviewer-server:latest
+    container_name: docnalyze-pdfviewer
+    restart: unless-stopped
+    ports:
+      - "${FORWARD_PDFVIEWER_PORT:-6001}:80"
+    environment:
+      SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
+
+  word-processor:
+    image: syncfusion/word-processor-server:latest
+    container_name: docnalyze-word-processor
+    restart: unless-stopped
+    ports:
+      - "${FORWARD_WORD_PROCESSOR_PORT:-6002}:80"
+    environment:
+      SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
+
+  spreadsheet:
+    image: syncfusion/spreadsheet-server:latest
+    container_name: docnalyze-spreadsheet
+    restart: unless-stopped
+    ports:
+      # This image listens on 8080 inside the container (ASPNETCORE_HTTP_PORTS), not 80.
+      - "${FORWARD_SPREADSHEET_PORT:-6003}:8080"
+    environment:
+      SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
+
 volumes:
   mysql-data:
+
+# Fixed subnet outside 172.16.0.0/12, so Docker never overlaps the Hyper-V Default Switch network.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24

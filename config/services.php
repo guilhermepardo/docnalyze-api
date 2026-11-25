@@ -14,6 +14,23 @@ return [
     |
     */
 
+    'cloudinary' => [
+        'url' => env('CLOUDINARY_URL'),
+        'folder' => env('CLOUDINARY_FOLDER', 'docnalyze'),
+    ],
+
+    'pdfviewer' => [
+        'url' => env('PDFVIEWER_URL', 'http://localhost:6001'),
+    ],
+
+    'word_processor' => [
+        'url' => env('WORD_PROCESSOR_URL', 'http://localhost:6002'),
+    ],
+
+    'spreadsheet' => [
+        'url' => env('SPREADSHEET_URL', 'http://localhost:6003'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

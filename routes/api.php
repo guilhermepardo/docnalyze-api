@@ -1,6 +1,13 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CloudinaryWebhookController;
+use App\Http\Controllers\Api\FileController;
+use App\Http\Controllers\Api\FileShareController;
+use App\Http\Controllers\Api\FolderController;
+use App\Http\Controllers\Api\PdfViewerProxyController;
+use App\Http\Controllers\Api\SpreadsheetProxyController;
+use App\Http\Controllers\Api\WordProcessorProxyController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => response()->json([
@@ -17,4 +24,39 @@ Route::prefix('auth')->name('auth.')->group(function () {
         Route::post('refresh', [AuthController::class, 'refresh'])->name('refresh');
         Route::post('logout', [AuthController::class, 'logout'])->name('logout');
     });
+});
+
+// Cloudinary upload webhook: authenticated by its signature (see UploadNotificationRequest), not a JWT.
+Route::post('upload', CloudinaryWebhookController::class)->name('cloudinary.upload');
+
+Route::prefix('files')->name('files.')->middleware('auth:api')->group(function () {
+    Route::post('upload-signature', [FileController::class, 'uploadSignature'])->middleware('throttle:30,1')->name('upload-signature');
+    Route::get('shared', [FileShareController::class, 'sharedWithMe'])->name('shared');
+    Route::get('{fileId}/url', [FileController::class, 'signedUrl'])->whereUuid('fileId')->name('signed-url');
+    // Only the file's owner manages who it is shared with.
+    Route::get('{fileId}/shares', [FileShareController::class, 'index'])->whereUuid('fileId')->name('shares.index');
+    Route::post('{fileId}/shares', [FileShareController::class, 'store'])->whereUuid('fileId')->middleware('throttle:30,1')->name('shares.store');
+    Route::delete('{fileId}/shares/{userId}', [FileShareController::class, 'destroy'])->whereUuid(['fileId', 'userId'])->middleware('throttle:30,1')->name('shares.destroy');
+    Route::patch('{fileId}', [FileController::class, 'move'])->whereUuid('fileId')->middleware('throttle:30,1')->name('move');
+});
+
+// Syncfusion PDF Viewer client's serviceUrl; each {action} (Load, RenderPdfPages, ...) is forwarded to the PDF Viewer server.
+Route::post('pdfviewer/{action}', PdfViewerProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('pdfviewer');
+
+// Syncfusion Document Editor client's serviceUrl; each {action} (Import, SystemClipboard, ...) is forwarded to the Word Processor server.
+Route::post('word-processor/{action}', WordProcessorProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('word-processor');
+
+// Syncfusion Spreadsheet client's openUrl/saveUrl; each {action} (open, save) is forwarded to the Spreadsheet server.
+Route::post('spreadsheet/{action}', SpreadsheetProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('spreadsheet');
+
+// Folders are stored in the database and mirrored to Cloudinary; {path} is relative to the user's root folder and may contain slashes.
+Route::prefix('folders')->name('folders.')->middleware('auth:api')->group(function () {
+    Route::get('/', [FolderController::class, 'index'])->name('index');
+    Route::get('{path}', [FolderController::class, 'show'])->where('path', '.+')->name('show');
+});
+
+Route::prefix('folders')->name('folders.')->middleware(['auth:api', 'throttle:30,1'])->group(function () {
+    Route::post('/', [FolderController::class, 'store'])->name('store');
+    Route::patch('{path}', [FolderController::class, 'update'])->where('path', '.+')->name('update');
+    Route::delete('{path}', [FolderController::class, 'destroy'])->where('path', '.+')->name('destroy');
 });

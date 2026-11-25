@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Services\Cloudinary\CloudinaryService;
+use Cloudinary\Cloudinary;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\AbstractAsset;
 use Doctrine\ORM\Configuration;
@@ -17,6 +19,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(CloudinaryService::class, fn (): CloudinaryService => new CloudinaryService(
+            new Cloudinary((string) config('services.cloudinary.url')),
+            (string) config('services.cloudinary.folder'),
+        ));
+
         // Make `unique` / `exists` validation rules query through Doctrine
         // (e.g. 'unique:App\Entities\User,email'). laravel-doctrine's deferred
         // provider gets overridden by Laravel's own validation provider.
