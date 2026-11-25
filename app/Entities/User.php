@@ -13,7 +13,6 @@ use Illuminate\Contracts\Auth\CanResetPassword as CanResetPasswordContract;
 use Illuminate\Contracts\Auth\MustVerifyEmail as MustVerifyEmailContract;
 use Illuminate\Notifications\Notifiable;
 use JsonSerializable;
-use LaravelDoctrine\ORM\Auth\Authenticatable;
 use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 
 #[ORM\Entity]
@@ -21,7 +20,6 @@ use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 #[ORM\HasLifecycleCallbacks]
 class User implements AuthenticatableContract, CanResetPasswordContract, JsonSerializable, JWTSubject, MustVerifyEmailContract
 {
-    use Authenticatable;
     use HasUuid;
     use Notifiable;
 
@@ -34,6 +32,21 @@ class User implements AuthenticatableContract, CanResetPasswordContract, JsonSer
     #[ORM\Column(type: 'string', length: 255, unique: true)]
     private string $email;
 
+    /**
+     * Null for accounts that only sign in with Google.
+     */
+    #[ORM\Column(type: 'string', length: 255, nullable: true)]
+    private ?string $password;
+
+    #[ORM\Column(name: 'remember_token', type: 'string', length: 255, nullable: true)]
+    private ?string $rememberToken = null;
+
+    /**
+     * Google's stable account identifier (the ID token's "sub" claim).
+     */
+    #[ORM\Column(name: 'google_id', type: 'string', length: 255, unique: true, nullable: true)]
+    private ?string $googleId = null;
+
     #[ORM\Column(name: 'email_verified_at', type: 'datetime_immutable', nullable: true)]
     private ?DateTimeImmutable $emailVerifiedAt = null;
 
@@ -44,16 +57,27 @@ class User implements AuthenticatableContract, CanResetPasswordContract, JsonSer
     private DateTimeImmutable $updatedAt;
 
     /**
-     * @param  string  $password  An already-hashed password (use Hash::make()).
+     * @param  string|null  $password  An already-hashed password (use Hash::make()), or null for a Google-only account.
      */
-    public function __construct(string $firstName, string $lastName, string $email, string $password)
+    public function __construct(string $firstName, string $lastName, string $email, ?string $password)
     {
         $this->generateId();
         $this->firstName = $firstName;
         $this->lastName = $lastName;
         $this->email = $email;
         $this->password = $password;
-        $this->rememberToken = null;
+    }
+
+    /**
+     * A passwordless account whose email Google has already verified. Call persist()/flush() to save.
+     */
+    public static function registerWithGoogle(string $googleId, string $firstName, string $lastName, string $email): self
+    {
+        $user = new self($firstName, $lastName, $email, null);
+        $user->linkGoogleAccount($googleId);
+        $user->markEmailAsVerified();
+
+        return $user;
     }
 
     #[ORM\PrePersist]
@@ -97,6 +121,37 @@ class User implements AuthenticatableContract, CanResetPasswordContract, JsonSer
     public function setEmail(string $email): void
     {
         $this->email = $email;
+    }
+
+    public function getPassword(): ?string
+    {
+        return $this->password;
+    }
+
+    /**
+     * @param  string|null  $password  An already-hashed password, or null to remove password sign-in.
+     */
+    public function setPassword(?string $password): void
+    {
+        $this->password = $password;
+    }
+
+    public function hasPassword(): bool
+    {
+        return $this->password !== null;
+    }
+
+    public function getGoogleId(): ?string
+    {
+        return $this->googleId;
+    }
+
+    /**
+     * Call flush() to persist.
+     */
+    public function linkGoogleAccount(string $googleId): void
+    {
+        $this->googleId = $googleId;
     }
 
     public function getEmailVerifiedAt(): ?DateTimeImmutable
@@ -155,6 +210,44 @@ class User implements AuthenticatableContract, CanResetPasswordContract, JsonSer
     public function getUpdatedAt(): DateTimeImmutable
     {
         return $this->updatedAt;
+    }
+
+    public function getAuthIdentifierName(): string
+    {
+        return 'id';
+    }
+
+    public function getAuthIdentifier(): mixed
+    {
+        return $this->id;
+    }
+
+    public function getAuthPasswordName(): string
+    {
+        return 'password';
+    }
+
+    /**
+     * Empty for Google-only accounts; the hasher rejects an empty hash, so password login fails for them.
+     */
+    public function getAuthPassword(): string
+    {
+        return $this->password ?? '';
+    }
+
+    public function getRememberToken(): ?string
+    {
+        return $this->rememberToken;
+    }
+
+    public function setRememberToken($value): void
+    {
+        $this->rememberToken = $value;
+    }
+
+    public function getRememberTokenName(): string
+    {
+        return 'rememberToken';
     }
 
     public function getJWTIdentifier(): mixed

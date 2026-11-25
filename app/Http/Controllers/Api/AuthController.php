@@ -4,8 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Entities\User;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Auth\GoogleSignInRequest;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\RegisterRequest;
+use App\Services\Google\GoogleIdTokenVerifier;
+use App\Services\Google\InvalidGoogleTokenException;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\JsonResponse;
@@ -60,6 +63,64 @@ class AuthController extends Controller
         }
 
         return $this->tokenResponse($this->guard()->login($user), $user);
+    }
+
+    /**
+     * Signs the user in with a Google ID token, creating the account on first use. An existing account
+     * with the same email is linked to the Google account, so both sign-in methods keep working.
+     */
+    public function google(GoogleSignInRequest $request, GoogleIdTokenVerifier $verifier): JsonResponse
+    {
+        try {
+            $identity = $verifier->verify($request->string('id_token')->toString());
+        } catch (InvalidGoogleTokenException) {
+            return response()->json(['message' => 'Invalid Google credential.'], 401);
+        }
+
+        // Without this, anyone controlling an unverified Google email could take over our account for it.
+        if (! $identity->emailVerified) {
+            return response()->json([
+                'message' => 'Your Google account email address is not verified.',
+                'error' => 'google_email_not_verified',
+            ], 403);
+        }
+
+        $users = $this->em->getRepository(User::class);
+        $user = $users->findOneBy(['googleId' => $identity->googleId]);
+        $created = false;
+
+        if ($user === null) {
+            $user = $users->findOneBy(['email' => $identity->email]);
+
+            if ($user === null) {
+                $user = User::registerWithGoogle($identity->googleId, $identity->firstName(), $identity->lastName(), $identity->email);
+                $this->em->persist($user);
+                $created = true;
+            } elseif ($user->getGoogleId() !== null) {
+                // The email belongs to an account already linked to a different Google account.
+                return response()->json([
+                    'message' => 'This email address is linked to another Google account.',
+                    'error' => 'google_account_mismatch',
+                ], 409);
+            } else {
+                if (! $user->hasVerifiedEmail()) {
+                    // Whoever registered this email never proved they own it; Google just did, so their password goes.
+                    $user->setPassword(null);
+                    $user->markEmailAsVerified();
+                }
+
+                $user->linkGoogleAccount($identity->googleId);
+            }
+
+            $this->em->flush();
+
+            if ($created) {
+                // No verification email is sent: the address is already verified.
+                event(new Registered($user));
+            }
+        }
+
+        return $this->tokenResponse($this->guard()->login($user), $user, $created ? 201 : 200);
     }
 
     public function me(): JsonResponse

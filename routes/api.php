@@ -19,6 +19,8 @@ Route::get('/', fn () => response()->json([
 Route::prefix('auth')->name('auth.')->group(function () {
     Route::post('register', [AuthController::class, 'register'])->middleware('throttle:10,1')->name('register');
     Route::post('login', [AuthController::class, 'login'])->middleware('throttle:10,1')->name('login');
+    // Signs in, or signs up on first use, with a Google Identity Services ID token.
+    Route::post('google', [AuthController::class, 'google'])->middleware('throttle:10,1')->name('google');
 
     // Opened from the verification email; its signature is checked in the controller so failures redirect to the web client.
     Route::get('email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])->whereUuid('id')->middleware('throttle:6,1')->name('verification.verify');

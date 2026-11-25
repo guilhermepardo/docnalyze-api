@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Services\Cloudinary\CloudinaryService;
+use App\Services\Google\GoogleIdTokenVerifier;
 use Cloudinary\Cloudinary;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\AbstractAsset;
@@ -25,6 +26,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(CloudinaryService::class, fn (): CloudinaryService => new CloudinaryService(
             new Cloudinary((string) config('services.cloudinary.url')),
             (string) config('services.cloudinary.folder'),
+        ));
+
+        $this->app->singleton(GoogleIdTokenVerifier::class, fn (): GoogleIdTokenVerifier => new GoogleIdTokenVerifier(
+            config('services.google.client_id'),
         ));
 
         // Make `unique` / `exists` validation rules query through Doctrine

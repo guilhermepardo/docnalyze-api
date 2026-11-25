@@ -11,6 +11,7 @@
     "require": {
         "php": "^8.3",
         "cloudinary/cloudinary_php": "^3.3",
+        "firebase/php-jwt": "^7.2",
         "laravel-doctrine/migrations": "^3.4",
         "laravel-doctrine/orm": "^3.3",
         "laravel/framework": "^13.17",
