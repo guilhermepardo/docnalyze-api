@@ -100,7 +100,7 @@ class FileShareController extends Controller
 
                 return [
                     ...Arr::except($file->jsonSerialize(), ['secure_url', 'user_id', 'folder_id']),
-                    'owner' => ['id' => $owner->getId(), 'name' => $owner->getName(), 'email' => $owner->getEmail()],
+                    'owner' => ['id' => $owner->getId(), 'first_name' => $owner->getFirstName(), 'last_name' => $owner->getLastName(), 'email' => $owner->getEmail()],
                     'shared_at' => $share->getCreatedAt()->format(DATE_ATOM),
                 ];
             }, $shares),

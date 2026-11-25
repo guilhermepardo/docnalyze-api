@@ -34,7 +34,8 @@ final readonly class LastInteraction implements JsonSerializable
             'at' => $this->at->format(DATE_ATOM),
             'user' => [
                 'id' => $this->user->getId(),
-                'name' => $this->user->getName(),
+                'first_name' => $this->user->getFirstName(),
+                'last_name' => $this->user->getLastName(),
             ],
             'item' => [
                 'type' => $this->item instanceof File ? 'file' : 'folder',

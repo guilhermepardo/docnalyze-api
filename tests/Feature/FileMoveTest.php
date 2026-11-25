@@ -57,7 +57,7 @@ class FileMoveTest extends TestCase
 
     private function createUser(string $email = 'jane@example.com'): User
     {
-        $user = new User('Jane', $email, Hash::make('secret-password'));
+        $user = new User('Jane', 'Doe', $email, Hash::make('secret-password'));
         $this->em()->persist($user);
         $this->em()->flush();
 

@@ -14,7 +14,7 @@ class DatabaseSeeder extends Seeder
         $exists = $em->getRepository(User::class)->findOneBy(['email' => 'test@example.com']);
 
         if ($exists === null) {
-            $em->persist(new User('Test User', 'test@example.com', Hash::make('password')));
+            $em->persist(new User('Test', 'User', 'test@example.com', Hash::make('password')));
             $em->flush();
         }
     }

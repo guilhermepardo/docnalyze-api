@@ -89,7 +89,8 @@ class FileAccess implements JsonSerializable
             'file_id' => $this->file->getId(),
             'user' => [
                 'id' => $this->user->getId(),
-                'name' => $this->user->getName(),
+                'first_name' => $this->user->getFirstName(),
+                'last_name' => $this->user->getLastName(),
                 'email' => $this->user->getEmail(),
             ],
             'ip_address' => $this->ipAddress,

@@ -3,10 +3,14 @@
 namespace App\Providers;
 
 use App\Services\Cloudinary\CloudinaryService;
+use App\Services\Google\GoogleIdTokenVerifier;
 use Cloudinary\Cloudinary;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\AbstractAsset;
 use Doctrine\ORM\Configuration;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Factory;
 use LaravelDoctrine\ORM\DoctrineManager;
@@ -24,6 +28,10 @@ class AppServiceProvider extends ServiceProvider
             (string) config('services.cloudinary.folder'),
         ));
 
+        $this->app->singleton(GoogleIdTokenVerifier::class, fn (): GoogleIdTokenVerifier => new GoogleIdTokenVerifier(
+            config('services.google.client_id'),
+        ));
+
         // Make `unique` / `exists` validation rules query through Doctrine
         // (e.g. 'unique:App\Entities\User,email'). laravel-doctrine's deferred
         // provider gets overridden by Laravel's own validation provider.
@@ -39,6 +47,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(DoctrineManager $doctrine): void
     {
+        // Our verification route is named auth.verification.verify (the framework expects verification.verify).
+        VerifyEmail::createUrlUsing(fn (MustVerifyEmail $user): string => URL::temporarySignedRoute(
+            'auth.verification.verify',
+            now()->addMinutes((int) config('auth.verification.expire', 60)),
+            ['id' => $user->getKey(), 'hash' => sha1($user->getEmailForVerification())],
+        ));
+
         // Laravel's infrastructure tables (cache, jobs, migrations, ...) live in the
         // same database but are not Doctrine entities. Hide them from Doctrine's
         // schema tools so schema:validate / schema:update never try to drop them.

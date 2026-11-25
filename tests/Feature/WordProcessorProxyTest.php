@@ -24,7 +24,7 @@ class WordProcessorProxyTest extends TestCase
 
     private function token(): string
     {
-        $user = new User('Jane', 'jane@example.com', Hash::make('secret-password'));
+        $user = new User('Jane', 'Doe', 'jane@example.com', Hash::make('secret-password'));
         $this->em()->persist($user);
         $this->em()->flush();
 

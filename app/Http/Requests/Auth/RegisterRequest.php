@@ -19,7 +19,8 @@ class RegisterRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'max:255'],
+            'first_name' => ['required', 'string', 'max:255'],
+            'last_name' => ['required', 'string', 'max:255'],
             // Doctrine presence verifier: unique:<Entity FQCN>,<field>
             'email' => ['required', 'string', 'email', 'max:255', 'unique:'.User::class.',email'],
             'password' => ['required', 'string', Password::defaults()],

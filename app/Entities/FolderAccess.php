@@ -121,7 +121,8 @@ class FolderAccess implements JsonSerializable
             'moved_folder_id' => $this->movedFolder?->getId(),
             'user' => [
                 'id' => $this->user->getId(),
-                'name' => $this->user->getName(),
+                'first_name' => $this->user->getFirstName(),
+                'last_name' => $this->user->getLastName(),
                 'email' => $this->user->getEmail(),
             ],
             'accessed_at' => $this->accessedAt->format(DATE_ATOM),

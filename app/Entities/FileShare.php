@@ -72,7 +72,8 @@ class FileShare implements JsonSerializable
             'file_id' => $this->file->getId(),
             'user' => [
                 'id' => $this->user->getId(),
-                'name' => $this->user->getName(),
+                'first_name' => $this->user->getFirstName(),
+                'last_name' => $this->user->getLastName(),
                 'email' => $this->user->getEmail(),
             ],
             'created_at' => $this->createdAt->format(DATE_ATOM),

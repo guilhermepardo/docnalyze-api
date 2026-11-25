@@ -26,7 +26,7 @@ class FileShareTest extends TestCase
 
     private function createUser(string $email): User
     {
-        $user = new User(Str::before($email, '@'), $email, Hash::make('secret-password'));
+        $user = new User(Str::before($email, '@'), 'Doe', $email, Hash::make('secret-password'));
         $this->em()->persist($user);
         $this->em()->flush();
 
