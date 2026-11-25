@@ -26,7 +26,7 @@ class CloudinaryUploadWebhookTest extends TestCase
 
     private function createUser(): User
     {
-        $user = new User('Jane', 'jane@example.com', Hash::make('secret-password'));
+        $user = new User('Jane', 'Doe', 'jane@example.com', Hash::make('secret-password'));
         $this->em()->persist($user);
         $this->em()->flush();
 

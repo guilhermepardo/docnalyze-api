@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CloudinaryWebhookController;
+use App\Http\Controllers\Api\EmailVerificationController;
 use App\Http\Controllers\Api\FileController;
 use App\Http\Controllers\Api\FileShareController;
 use App\Http\Controllers\Api\FolderController;
@@ -18,6 +19,10 @@ Route::get('/', fn () => response()->json([
 Route::prefix('auth')->name('auth.')->group(function () {
     Route::post('register', [AuthController::class, 'register'])->middleware('throttle:10,1')->name('register');
     Route::post('login', [AuthController::class, 'login'])->middleware('throttle:10,1')->name('login');
+
+    // Opened from the verification email; its signature is checked in the controller so failures redirect to the web client.
+    Route::get('email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])->whereUuid('id')->middleware('throttle:6,1')->name('verification.verify');
+    Route::post('email/resend', [EmailVerificationController::class, 'resend'])->middleware('throttle:3,1')->name('verification.resend');
 
     Route::middleware('auth:api')->group(function () {
         Route::get('me', [AuthController::class, 'me'])->name('me');

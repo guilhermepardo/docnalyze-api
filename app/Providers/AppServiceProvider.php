@@ -7,6 +7,9 @@ use Cloudinary\Cloudinary;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\AbstractAsset;
 use Doctrine\ORM\Configuration;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Factory;
 use LaravelDoctrine\ORM\DoctrineManager;
@@ -39,6 +42,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(DoctrineManager $doctrine): void
     {
+        // Our verification route is named auth.verification.verify (the framework expects verification.verify).
+        VerifyEmail::createUrlUsing(fn (MustVerifyEmail $user): string => URL::temporarySignedRoute(
+            'auth.verification.verify',
+            now()->addMinutes((int) config('auth.verification.expire', 60)),
+            ['id' => $user->getKey(), 'hash' => sha1($user->getEmailForVerification())],
+        ));
+
         // Laravel's infrastructure tables (cache, jobs, migrations, ...) live in the
         // same database but are not Doctrine entities. Hide them from Doctrine's
         // schema tools so schema:validate / schema:update never try to drop them.

@@ -145,7 +145,7 @@ class FolderTest extends TestCase
 
     private function createUser(string $email = 'jane@example.com'): User
     {
-        $user = new User('Jane', $email, Hash::make('secret-password'));
+        $user = new User('Jane', 'Doe', $email, Hash::make('secret-password'));
         $this->em()->persist($user);
         $this->em()->flush();
 
@@ -406,7 +406,7 @@ class FolderTest extends TestCase
         $this->assertSame([
             'type' => 'folder_moved',
             'at' => '2026-11-04T12:30:00+00:00',
-            'user' => ['id' => $owner->getId(), 'name' => 'Jane'],
+            'user' => ['id' => $owner->getId(), 'first_name' => 'Jane', 'last_name' => 'Doe'],
             'item' => ['type' => 'folder', 'id' => $archive->getId(), 'name' => 'archive'],
         ], $items[$invoices->getId()]['last_interaction']);
         $this->assertSame('folder_moved', $items[$archive->getId()]['last_interaction']['type'], 'Moving a folder is its own latest interaction.');
