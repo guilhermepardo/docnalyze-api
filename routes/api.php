@@ -39,6 +39,7 @@ Route::post('upload', CloudinaryWebhookController::class)->name('cloudinary.uplo
 Route::prefix('files')->name('files.')->middleware('auth:api')->group(function () {
     Route::post('upload-signature', [FileController::class, 'uploadSignature'])->middleware('throttle:30,1')->name('upload-signature');
     Route::get('shared', [FileShareController::class, 'sharedWithMe'])->name('shared');
+    Route::get('recent', [FileController::class, 'recent'])->name('recent');
     Route::get('{fileId}/url', [FileController::class, 'signedUrl'])->whereUuid('fileId')->name('signed-url');
     // Only the file's owner manages who it is shared with.
     Route::get('{fileId}/shares', [FileShareController::class, 'index'])->whereUuid('fileId')->name('shares.index');

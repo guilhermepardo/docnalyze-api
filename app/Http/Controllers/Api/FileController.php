@@ -10,6 +10,7 @@ use App\Entities\FolderAccess;
 use App\Entities\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\MoveFileRequest;
+use App\Http\Requests\Files\RecentFilesRequest;
 use App\Http\Requests\Files\UploadSignatureRequest;
 use App\Services\Cloudinary\CloudinaryService;
 use App\Services\Folders\FolderNotFoundException;
@@ -20,6 +21,7 @@ use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 
 class FileController extends Controller
 {
@@ -64,6 +66,57 @@ class FileController extends Controller
         return response()->json([
             'url' => $url,
             'expires_at' => $expiresAt->format(DATE_ATOM),
+        ]);
+    }
+
+    /**
+     * Files the user recently opened (was handed a signed URL for), ordered by their last access.
+     * Only files the user can still open are listed: their own and those still shared with them.
+     * The permanent `secure_url` is left out (use the signed URL instead), and so is the folder of files owned by others.
+     * See {@see RecentFilesRequest} for the filters.
+     */
+    public function recent(RecentFilesRequest $request): JsonResponse
+    {
+        $ownFile = 'file.user = :user';
+        $sharedFile = 'EXISTS (SELECT share.id FROM App\Entities\FileShare share WHERE share.file = file AND share.user = :user)';
+
+        $query = $this->em->createQueryBuilder()
+            ->select('file', 'owner', 'MAX(access.accessedAt) AS lastAccessedAt')
+            ->from(File::class, 'file')
+            ->join('file.user', 'owner')
+            ->join(FileAccess::class, 'access', 'WITH', 'access.file = file AND access.user = :user')
+            ->where(match ($request->ownership()) {
+                'own' => $ownFile,
+                'shared' => $sharedFile,
+                null => "{$ownFile} OR {$sharedFile}",
+            })
+            ->groupBy('file', 'owner')
+            ->orderBy('lastAccessedAt', $request->direction())
+            ->addOrderBy('file.id', $request->direction())
+            ->setParameter('user', $this->user())
+            ->setMaxResults($request->limit());
+
+        if ($request->formats() !== []) {
+            $query->andWhere('LOWER(file.format) IN (:formats)')->setParameter('formats', $request->formats());
+        }
+
+        /** @var list<array{0: File, lastAccessedAt: string}> $rows */
+        $rows = $query->getQuery()->getResult();
+
+        $userId = $this->user()->getId();
+
+        return response()->json([
+            'files' => array_map(function (array $row) use ($userId): array {
+                $file = $row[0];
+                $owner = $file->getUser();
+                $hiddenFields = $owner->getId() === $userId ? ['secure_url', 'user_id'] : ['secure_url', 'user_id', 'folder_id'];
+
+                return [
+                    ...Arr::except($file->jsonSerialize(), $hiddenFields),
+                    'owner' => ['id' => $owner->getId(), 'first_name' => $owner->getFirstName(), 'last_name' => $owner->getLastName(), 'email' => $owner->getEmail()],
+                    'last_accessed_at' => new DateTimeImmutable($row['lastAccessedAt'])->format(DATE_ATOM),
+                ];
+            }, $rows),
         ]);
     }
 
