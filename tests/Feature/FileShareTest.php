@@ -6,6 +6,7 @@ use App\Entities\File;
 use App\Entities\FileShare;
 use App\Entities\User;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshDoctrineSchema;
 use Tests\TestCase;
@@ -36,7 +37,7 @@ class FileShareTest extends TestCase
     private function createFile(User $user): File
     {
         $file = new File($user, Str::random(32));
-        $file->updateFromUpload('docnalyze/users/'.$user->getId().'/contract', 'image', 'contract', 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/contract.pdf');
+        $file->updateFromUpload('docnalyze/users/'.$user->getId().'/contract', 'image', 'authenticated', 'contract', 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/contract.pdf');
         $this->em()->persist($file);
         $this->em()->flush();
 
@@ -74,7 +75,7 @@ class FileShareTest extends TestCase
         $this->deleteJson("/api/files/{$fileId}/shares/".Str::uuid7())->assertUnauthorized();
     }
 
-    public function test_owner_shares_a_file_and_the_recipient_gets_its_signed_url(): void
+    public function test_owner_shares_a_file_and_the_recipient_can_open_it(): void
     {
         $owner = $this->createUser('jane@example.com');
         $recipient = $this->createUser('bob@example.com');
@@ -89,10 +90,11 @@ class FileShareTest extends TestCase
 
         $this->assertSame(1, $this->shareCount());
 
+        Http::fake(['*' => Http::response(['pageCount' => 1], 200)]);
+
         $this->withToken($this->token($recipient))
-            ->getJson("/api/files/{$file->getId()}/url")
-            ->assertOk()
-            ->assertJsonStructure(['url', 'expires_at']);
+            ->postJson('/api/pdfviewer/Load', ['document' => $file->getId(), 'isFileName' => 'true'])
+            ->assertOk();
     }
 
     public function test_owner_lists_who_a_file_is_shared_with(): void
@@ -140,7 +142,7 @@ class FileShareTest extends TestCase
         $this->assertSame(1, $this->shareCount());
     }
 
-    public function test_revoked_users_no_longer_get_the_signed_url(): void
+    public function test_revoked_users_can_no_longer_open_the_file(): void
     {
         $owner = $this->createUser('jane@example.com');
         $recipient = $this->createUser('bob@example.com');
@@ -153,9 +155,13 @@ class FileShareTest extends TestCase
 
         $this->assertSame(0, $this->shareCount());
 
+        Http::fake();
+
         $this->withToken($this->token($recipient))
-            ->getJson("/api/files/{$file->getId()}/url")
+            ->postJson('/api/pdfviewer/Load', ['document' => $file->getId(), 'isFileName' => 'true'])
             ->assertNotFound();
+
+        Http::assertNothingSent();
     }
 
     public function test_user_lists_files_shared_with_them_without_the_permanent_url(): void

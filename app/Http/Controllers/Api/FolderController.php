@@ -8,6 +8,7 @@ use App\Entities\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Folders\CreateFolderRequest;
 use App\Http\Requests\Folders\DeleteFolderRequest;
+use App\Http\Requests\Folders\ListFolderRequest;
 use App\Http\Requests\Folders\RenameFolderRequest;
 use App\Http\Requests\Folders\ShowFolderRequest;
 use App\Services\Cloudinary\FolderNotEmptyException;
@@ -29,15 +30,16 @@ class FolderController extends Controller
     public function __construct(private readonly FolderService $folders) {}
 
     /**
-     * Contents of the user's root folder.
+     * Contents of the user's root folder; only its subfolders with `type=folder`.
      */
-    public function index(): JsonResponse
+    public function index(ListFolderRequest $request): JsonResponse
     {
-        return response()->json($this->contents(null));
+        return response()->json($this->contents(null, $request->foldersOnly()));
     }
 
     /**
-     * A folder with its direct subfolders and files. A path that does not exist is listed as empty.
+     * A folder with its direct subfolders and files (only subfolders with `type=folder`). A path
+     * that does not exist is listed as empty.
      */
     public function show(ShowFolderRequest $request): JsonResponse
     {
@@ -47,7 +49,7 @@ class FolderController extends Controller
             return response()->json(['folder' => null, 'items' => []]);
         }
 
-        return response()->json($this->contents($folder));
+        return response()->json($this->contents($folder, $request->foldersOnly()));
     }
 
     public function store(CreateFolderRequest $request): JsonResponse
@@ -86,12 +88,13 @@ class FolderController extends Controller
      * first, then files, each sorted by name. Every item has a `type` (`folder` or `file`), a `name`
      * and a `last_interaction` (null when nobody has interacted with it yet).
      *
+     * @param  bool  $foldersOnly  Leave files out: they are not even queried.
      * @return array{folder: ?Folder, items: list<array<string, mixed>>}
      */
-    private function contents(?Folder $folder): array
+    private function contents(?Folder $folder, bool $foldersOnly = false): array
     {
         $subfolders = $this->folders->subfoldersOf($this->user(), $folder);
-        $files = $this->folders->filesIn($this->user(), $folder);
+        $files = $foldersOnly ? [] : $this->folders->filesIn($this->user(), $folder);
         $lastInteractions = $this->folders->lastInteractions($subfolders, $files);
 
         $folderItems = array_map(

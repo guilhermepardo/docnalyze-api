@@ -14,7 +14,7 @@ use Illuminate\Support\Arr;
 
 /**
  * Who can view a file besides its owner. Only the owner manages a file's shares; users it is shared
- * with get its signed URL from `GET /files/{fileId}/url`.
+ * with open it by its ID through the viewer proxies (see {@see SyncfusionProxyController}).
  */
 class FileShareController extends Controller
 {
@@ -86,8 +86,8 @@ class FileShareController extends Controller
     }
 
     /**
-     * Files other users shared with the authenticated user, newest share first. The permanent
-     * `secure_url` is left out so access ends when the share is revoked; use the signed URL instead.
+     * Files other users shared with the authenticated user, newest share first. They are viewed through
+     * signed URLs only, so access ends when the share is revoked (once handed-out URLs expire).
      */
     public function sharedWithMe(): JsonResponse
     {
@@ -99,7 +99,7 @@ class FileShareController extends Controller
                 $owner = $file->getUser();
 
                 return [
-                    ...Arr::except($file->jsonSerialize(), ['secure_url', 'user_id', 'folder_id']),
+                    ...Arr::except($file->jsonSerialize(), ['user_id', 'folder_id']),
                     'owner' => ['id' => $owner->getId(), 'first_name' => $owner->getFirstName(), 'last_name' => $owner->getLastName(), 'email' => $owner->getEmail()],
                     'shared_at' => $share->getCreatedAt()->format(DATE_ATOM),
                 ];

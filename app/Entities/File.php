@@ -55,6 +55,14 @@ class File implements JsonSerializable
     #[ORM\Column(type: Types::BIGINT)]
     private int $version;
 
+    /**
+     * Cloudinary delivery type: `authenticated` for uploads made through this API, so the file is only
+     * reachable through signed URLs. Files uploaded before that are public `upload` assets.
+     */
+    #[ORM\Column(name: 'delivery_type', type: Types::STRING, length: 16, options: ['default' => 'upload'])]
+    private string $deliveryType;
+
+    /** Not exposed by the API: clients view files through short-lived signed URLs only. */
     #[ORM\Column(name: 'secure_url', type: Types::STRING, length: 2048)]
     private string $secureUrl;
 
@@ -90,6 +98,7 @@ class File implements JsonSerializable
     public function updateFromUpload(
         string $publicId,
         string $resourceType,
+        string $deliveryType,
         string $originalFilename,
         ?string $format,
         int $bytes,
@@ -98,6 +107,7 @@ class File implements JsonSerializable
     ): void {
         $this->publicId = $publicId;
         $this->resourceType = $resourceType;
+        $this->deliveryType = $deliveryType;
         $this->originalFilename = $originalFilename;
         $this->format = $format;
         $this->bytes = $bytes;
@@ -138,6 +148,11 @@ class File implements JsonSerializable
         return $this->resourceType;
     }
 
+    public function getDeliveryType(): string
+    {
+        return $this->deliveryType;
+    }
+
     public function getOriginalFilename(): string
     {
         return $this->originalFilename;
@@ -146,6 +161,27 @@ class File implements JsonSerializable
     public function getFormat(): ?string
     {
         return $this->format;
+    }
+
+    /**
+     * Lower-cased file extension without the dot: the format, or for `raw` uploads (which have none)
+     * the extension their public ID keeps. Null when neither has one.
+     */
+    public function getExtension(): ?string
+    {
+        $extension = $this->resourceType === 'raw' ? pathinfo($this->publicId, PATHINFO_EXTENSION) : (string) $this->format;
+
+        return $extension === '' ? null : strtolower($extension);
+    }
+
+    /** The original file name with its extension, e.g. `contract.docx`. */
+    public function getFilenameWithExtension(): string
+    {
+        $extension = $this->getExtension();
+
+        return $extension === null || str_ends_with(strtolower($this->originalFilename), '.'.$extension)
+            ? $this->originalFilename
+            : $this->originalFilename.'.'.$extension;
     }
 
     public function getBytes(): int
@@ -174,7 +210,7 @@ class File implements JsonSerializable
     }
 
     /**
-     * @return array{id: string, user_id: string, folder_id: ?string, asset_id: string, public_id: string, resource_type: string, original_filename: string, format: ?string, bytes: int, version: int, secure_url: string, created_at: string, updated_at: string}
+     * @return array{id: string, user_id: string, folder_id: ?string, asset_id: string, public_id: string, resource_type: string, original_filename: string, format: ?string, bytes: int, version: int, created_at: string, updated_at: string}
      */
     public function jsonSerialize(): array
     {
@@ -189,7 +225,6 @@ class File implements JsonSerializable
             'format' => $this->format,
             'bytes' => $this->bytes,
             'version' => $this->version,
-            'secure_url' => $this->secureUrl,
             'created_at' => $this->createdAt->format(DATE_ATOM),
             'updated_at' => $this->updatedAt->format(DATE_ATOM),
         ];

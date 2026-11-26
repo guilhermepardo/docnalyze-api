@@ -77,7 +77,7 @@ class FileMoveTest extends TestCase
     {
         $file = new File($user, Str::random(32));
         $file->placeIn($folder);
-        $file->updateFromUpload('docnalyze/users/'.$user->getId().'/contract', 'image', 'contract', 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/contract.pdf');
+        $file->updateFromUpload('docnalyze/users/'.$user->getId().'/contract', 'image', 'authenticated', 'contract', 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/contract.pdf');
         $this->em()->persist($file);
         $this->em()->flush();
 
@@ -109,7 +109,7 @@ class FileMoveTest extends TestCase
 
         $this->assertSame($year->getId(), $this->folderIdOf($file));
         $this->assertSame([[
-            'endpoint' => 'resources/image/upload/'.$file->getPublicId(),
+            'endpoint' => 'resources/image/authenticated/'.$file->getPublicId(),
             'parameters' => ['asset_folder' => 'docnalyze/users/'.$user->getId().'/invoices/2026'],
         ]], $this->assetUpdates);
     }

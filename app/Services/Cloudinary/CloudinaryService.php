@@ -12,6 +12,8 @@ use Cloudinary\Api\Exception\NotFound;
 use Cloudinary\Cloudinary;
 use Cloudinary\Utils;
 use DateTimeImmutable;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -31,29 +33,65 @@ class CloudinaryService
         private readonly string $baseFolder,
     ) {}
 
+    /** File formats users may upload: PDF, Word and Excel documents. */
+    public const array ALLOWED_FORMATS = ['pdf', 'doc', 'docx', 'xls', 'xlsx'];
+
+    /** Largest file accepted, in bytes (20 MB). Checked when the upload webhook arrives. */
+    public const int MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+    /** Delivery type of new uploads: assets can only be fetched through signed URLs. */
+    public const string DELIVERY_TYPE = 'authenticated';
+
+    /** How long an upload signature can be used. */
+    public const int UPLOAD_SIGNATURE_TTL_SECONDS = 600;
+
+    /** How long the signed URL {@see downloadFile()} fetches a file through stays valid. */
+    private const int DOWNLOAD_URL_TTL_SECONDS = 60;
+
+    private const int DOWNLOAD_TIMEOUT_SECONDS = 30;
+
+    /** Cloudinary accepts a signed timestamp for one hour; this is not configurable. */
+    private const int CLOUDINARY_SIGNATURE_VALIDITY_SECONDS = 3600;
+
     /**
-     * Signed parameters that let the frontend upload one file directly to Cloudinary,
-     * restricted to the user's own folder. Cloudinary rejects the signature after one hour.
+     * Signed parameters that let the frontend upload exactly one file directly to Cloudinary,
+     * restricted to the user's own folder. Everything that matters is signed, so the client cannot change it:
      *
-     * Cloudinary signs every parameter sent with the upload, and the Upload Widget always sends
-     * `source=uw`, so it has to be part of the signed set (clients must send it back unchanged).
+     * - `public_id` is a new random ID, so the signature cannot write to any other asset, and
+     *   `overwrite=false` keeps a reused signature from replacing the file it uploaded.
+     * - `type=authenticated` keeps the asset from being delivered publicly ({@see signedFileUrl()}).
+     * - `allowed_formats` and the fixed resource type in `upload_url` (`image` for PDFs, `raw` for Office files)
+     *   make Cloudinary reject any other kind of file. The size limit is checked by the upload webhook.
+     * - The timestamp is backdated so Cloudinary rejects the signature after {@see UPLOAD_SIGNATURE_TTL_SECONDS}
+     *   instead of its fixed hour.
      *
-     * `use_filename=true` + `unique_filename=false` make the public ID the original file name
-     * (no random suffix). Uploading a file with the same name again replaces the existing one.
+     * `raw` assets have no format, so their public ID keeps the file extension (the viewers rely on it).
      *
+     * @param  string  $filename  Name of the file to upload; its extension must be one of {@see ALLOWED_FORMATS}.
      * @param  ?string  $path  Folder to upload into, relative to the user's root folder; null for the root folder.
-     * @return array{upload_url: string, cloud_name: string, api_key: string, timestamp: int, folder: string, source: string, use_filename: bool, unique_filename: bool, signature: string}
+     * @return array{upload_url: string, expires_at: string, fields: array{allowed_formats: string, api_key: string, folder: string, overwrite: string, public_id: string, signature: string, timestamp: int, type: string}}
+     *
+     * @throws InvalidArgumentException When the file extension is not allowed.
      */
-    public function createUploadSignature(User $user, ?string $path = null): array
+    public function createUploadSignature(User $user, string $filename, ?string $path = null): array
     {
+        $format = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+
+        if (! in_array($format, self::ALLOWED_FORMATS, true)) {
+            throw new InvalidArgumentException("File format '{$format}' is not allowed.");
+        }
+
         $cloud = $this->cloudinary->configuration->cloud;
+        $resourceType = self::resourceTypeFor($format);
+        $timestamp = time() - (self::CLOUDINARY_SIGNATURE_VALIDITY_SECONDS - self::UPLOAD_SIGNATURE_TTL_SECONDS);
 
         $signedParameters = [
+            'allowed_formats' => $format,
             'folder' => $path === null ? $this->folderFor($user) : $this->userFolderPath($user, $path),
-            'source' => 'uw',
-            'timestamp' => time(),
-            'unique_filename' => 'false',
-            'use_filename' => 'true',
+            'overwrite' => 'false',
+            'public_id' => $resourceType === 'raw' ? Str::uuid7()->toString().'.'.$format : Str::uuid7()->toString(),
+            'timestamp' => $timestamp,
+            'type' => self::DELIVERY_TYPE,
         ];
 
         $signature = ApiUtils::signParameters(
@@ -64,16 +102,59 @@ class CloudinaryService
         );
 
         return [
-            'upload_url' => "https://api.cloudinary.com/v1_1/{$cloud->cloudName}/auto/upload",
-            'cloud_name' => (string) $cloud->cloudName,
-            'api_key' => (string) $cloud->apiKey,
-            'timestamp' => $signedParameters['timestamp'],
-            'folder' => $signedParameters['folder'],
-            'source' => $signedParameters['source'],
-            'use_filename' => true,
-            'unique_filename' => false,
-            'signature' => $signature,
+            'upload_url' => "https://api.cloudinary.com/v1_1/{$cloud->cloudName}/{$resourceType}/upload",
+            'expires_at' => date(DATE_ATOM, $timestamp + self::CLOUDINARY_SIGNATURE_VALIDITY_SECONDS),
+            'fields' => [
+                ...$signedParameters,
+                'api_key' => (string) $cloud->apiKey,
+                'signature' => $signature,
+            ],
         ];
+    }
+
+    /**
+     * Why an uploaded asset breaks the upload policy, or null when it is acceptable: it must be an
+     * authenticated asset of an allowed format, stored under the resource type that format uploads as,
+     * and no larger than {@see MAX_FILE_BYTES}.
+     */
+    public function uploadPolicyViolation(string $resourceType, string $type, ?string $format, string $publicId, int $bytes): ?string
+    {
+        if ($type !== self::DELIVERY_TYPE) {
+            return "Delivery type '{$type}' is not allowed.";
+        }
+
+        // Cloudinary reports no format for `raw` assets: the public ID keeps the file extension.
+        $format = strtolower($resourceType === 'raw' ? pathinfo($publicId, PATHINFO_EXTENSION) : (string) $format);
+
+        if (! in_array($format, self::ALLOWED_FORMATS, true) || self::resourceTypeFor($format) !== $resourceType) {
+            return "File format '{$format}' is not allowed.";
+        }
+
+        if ($bytes > self::MAX_FILE_BYTES) {
+            return 'The file is larger than '.(self::MAX_FILE_BYTES / 1024 / 1024).' MB.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Delete an asset from Cloudinary (and from the CDN cache).
+     */
+    public function destroyAsset(string $publicId, string $resourceType, string $type): void
+    {
+        $this->cloudinary->uploadApi()->destroy($publicId, [
+            'resource_type' => $resourceType,
+            'type' => $type,
+            'invalidate' => true,
+        ]);
+    }
+
+    /**
+     * PDFs upload as `image` assets (Cloudinary can render their pages); Office documents as `raw`.
+     */
+    private static function resourceTypeFor(string $format): string
+    {
+        return $format === 'pdf' ? 'image' : 'raw';
     }
 
     public function folderFor(User $user): string
@@ -119,10 +200,33 @@ class CloudinaryService
             (string) $file->getFormat(),
             [
                 'resource_type' => $file->getResourceType(),
-                'type' => 'upload',
+                'type' => $file->getDeliveryType(),
                 'expires_at' => $expiresAt->getTimestamp(),
             ],
         );
+    }
+
+    /**
+     * The file's contents, fetched server side through a signed URL that expires after
+     * {@see DOWNLOAD_URL_TTL_SECONDS}, so the URL never leaves the API.
+     *
+     * @throws FileDownloadException When Cloudinary cannot be reached or does not return the file.
+     */
+    public function downloadFile(File $file): string
+    {
+        $url = $this->signedFileUrl($file, new DateTimeImmutable('+'.self::DOWNLOAD_URL_TTL_SECONDS.' seconds'));
+
+        try {
+            $response = Http::timeout(self::DOWNLOAD_TIMEOUT_SECONDS)->get($url);
+        } catch (ConnectionException $e) {
+            throw new FileDownloadException("File {$file->getId()} could not be downloaded.", previous: $e);
+        }
+
+        if (! $response->successful()) {
+            throw new FileDownloadException("File {$file->getId()} could not be downloaded (HTTP {$response->status()}).");
+        }
+
+        return $response->body();
     }
 
     /**
@@ -137,7 +241,7 @@ class CloudinaryService
 
         $this->cloudinary->adminApi()->update($file->getPublicId(), [
             'resource_type' => $file->getResourceType(),
-            'type' => 'upload',
+            'type' => $file->getDeliveryType(),
             'asset_folder' => $path === null ? $this->folderFor($user) : $this->userFolderPath($user, $path),
         ]);
     }

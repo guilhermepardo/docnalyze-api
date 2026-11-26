@@ -173,7 +173,7 @@ class FolderTest extends TestCase
     {
         $file = new File($user, Str::random(32));
         $file->placeIn($folder);
-        $file->updateFromUpload($name, 'image', $name, 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/'.$name.'.pdf');
+        $file->updateFromUpload($name, 'image', 'authenticated', $name, 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/'.$name.'.pdf');
         $this->em()->persist($file);
         $this->em()->flush();
 
@@ -236,6 +236,38 @@ class FolderTest extends TestCase
             ->assertJsonPath('items.0.path', 'invoices/2026')
             ->assertJsonPath('items.0.parent_id', $invoices->getId())
             ->assertJsonPath('items.1.folder_id', $invoices->getId());
+    }
+
+    public function test_folder_listings_leave_files_out_when_only_folders_are_asked_for(): void
+    {
+        $user = $this->createUser();
+        $this->createFolder($user, 'photos');
+        $invoices = $this->createFolder($user, 'invoices');
+        $this->createFolder($user, 'invoices/2026');
+        $this->createFile($user, null, 'resume');
+        $this->createFile($user, $invoices, 'receipt');
+        $token = auth('api')->login($user);
+
+        $this->withToken($token)
+            ->getJson('/api/folders?type=folder')
+            ->assertOk()
+            ->assertJsonPath('folder', null)
+            ->assertJsonPath('items.*.type', ['folder', 'folder'])
+            ->assertJsonPath('items.*.name', ['invoices', 'photos']);
+
+        $this->withToken($token)
+            ->getJson('/api/folders/invoices?type=folder')
+            ->assertOk()
+            ->assertJsonPath('folder.path', 'invoices')
+            ->assertJsonPath('items.*.path', ['invoices/2026']);
+    }
+
+    public function test_an_unknown_listing_type_is_rejected(): void
+    {
+        $token = auth('api')->login($this->createUser());
+
+        $this->withToken($token)->getJson('/api/folders?type=file')->assertUnprocessable()->assertJsonValidationErrors('type');
+        $this->withToken($token)->getJson('/api/folders/invoices?type=file')->assertUnprocessable()->assertJsonValidationErrors('type');
     }
 
     public function test_empty_root_folder_and_missing_folder_are_listed_as_empty(): void
