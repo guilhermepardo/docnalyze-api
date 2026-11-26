@@ -20,6 +20,18 @@ class UploadSignatureRequest extends FormRequest
         return [
             // Existing folder to upload into, relative to the user's root folder; omit for the root folder.
             'folder' => ['sometimes', 'string', 'max:255', 'regex:'.CloudinaryService::FOLDER_PATH_PATTERN],
+            // Name of the file to upload: its extension decides the allowed format and the resource type.
+            'filename' => ['required', 'string', 'max:255', 'regex:/\.('.implode('|', CloudinaryService::ALLOWED_FORMATS).')$/i'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'filename.regex' => 'Only '.implode(', ', CloudinaryService::ALLOWED_FORMATS).' files can be uploaded.',
         ];
     }
 }

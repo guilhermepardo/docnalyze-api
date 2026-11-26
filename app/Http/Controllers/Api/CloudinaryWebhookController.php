@@ -16,6 +16,10 @@ use Illuminate\Http\JsonResponse;
  *
  * Cloudinary retries any delivery that does not get a 2xx response, so notifications this API has
  * nothing to do with (other notification types, uploads outside a user folder) are acknowledged with 200.
+ *
+ * Uploads that break the upload policy (see {@see CloudinaryService::uploadPolicyViolation()}) are deleted
+ * from Cloudinary and not recorded: the upload signature limits what can be uploaded, and this is the
+ * server-side check for whatever it cannot (the file size) or a misconfigured client got through.
  */
 class CloudinaryWebhookController extends Controller
 {
@@ -42,6 +46,23 @@ class CloudinaryWebhookController extends Controller
         $file = $this->em->getRepository(File::class)->findOneBy(['assetId' => $assetId]);
         $isNew = $file === null;
 
+        $publicId = $request->string('public_id')->toString();
+        $resourceType = $request->string('resource_type')->toString();
+        $deliveryType = $request->string('type')->toString();
+        $format = $request->filled('format') ? $request->string('format')->toString() : null;
+        $violation = $this->cloudinary->uploadPolicyViolation($resourceType, $deliveryType, $format, $publicId, $request->integer('bytes'));
+
+        if ($violation !== null) {
+            $this->cloudinary->destroyAsset($publicId, $resourceType, $deliveryType);
+
+            if (! $isNew) {
+                $this->em->remove($file);
+                $this->em->flush();
+            }
+
+            return response()->json(['status' => 'rejected', 'reason' => $violation]);
+        }
+
         if ($isNew) {
             $file = new File($user, $assetId);
             $this->em->persist($file);
@@ -52,10 +73,11 @@ class CloudinaryWebhookController extends Controller
         $file->placeIn($folderPath === null ? null : $this->folders->findOrCreate($user, $folderPath));
 
         $file->updateFromUpload(
-            publicId: $request->string('public_id')->toString(),
-            resourceType: $request->string('resource_type')->toString(),
+            publicId: $publicId,
+            resourceType: $resourceType,
+            deliveryType: $deliveryType,
             originalFilename: $request->originalFilename(),
-            format: $request->filled('format') ? $request->string('format')->toString() : null,
+            format: $format,
             bytes: $request->integer('bytes'),
             version: $request->integer('version'),
             secureUrl: $request->string('secure_url')->toString(),

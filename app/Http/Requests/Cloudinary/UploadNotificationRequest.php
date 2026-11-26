@@ -32,6 +32,8 @@ class UploadNotificationRequest extends FormRequest
             'asset_id' => [$uploadOnly, 'required', 'string', 'max:64'],
             'public_id' => [$uploadOnly, 'required', 'string', 'max:512'],
             'resource_type' => [$uploadOnly, 'required', 'string', 'max:16'],
+            // Delivery type: `upload` (public), `private` or `authenticated`.
+            'type' => [$uploadOnly, 'required', 'string', 'max:16'],
             'secure_url' => [$uploadOnly, 'required', 'url', 'max:2048'],
             'bytes' => [$uploadOnly, 'required', 'integer', 'min:0'],
             'version' => [$uploadOnly, 'required', 'integer', 'min:0'],

@@ -5,14 +5,28 @@ namespace Tests\Feature;
 use App\Entities\File;
 use App\Entities\Folder;
 use App\Entities\User;
+use App\Services\Cloudinary\CloudinaryService;
+use Cloudinary\Cloudinary;
+use GuzzleHttp\Client;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\RequestInterface;
 use Tests\Concerns\RefreshDoctrineSchema;
 use Tests\TestCase;
 
 class CloudinaryUploadWebhookTest extends TestCase
 {
     use RefreshDoctrineSchema;
+
+    /**
+     * Requests sent to the fake Cloudinary API (only rejected uploads are deleted through it).
+     *
+     * @var list<array{endpoint: string, parameters: array<string, mixed>}>
+     */
+    private array $cloudinaryRequests = [];
 
     protected function setUp(): void
     {
@@ -22,6 +36,19 @@ class CloudinaryUploadWebhookTest extends TestCase
             'services.cloudinary.url' => 'cloudinary://test-key:test-secret@test-cloud',
             'services.cloudinary.folder' => 'docnalyze',
         ]);
+
+        $cloudinary = new Cloudinary('cloudinary://test-key:test-secret@test-cloud');
+        $cloudinary->setHttpClient(new Client(['handler' => function (RequestInterface $request): Response {
+            parse_str((string) $request->getBody(), $parameters);
+            $this->cloudinaryRequests[] = [
+                'endpoint' => Str::after($request->getUri()->getPath(), '/v1_1/test-cloud/'),
+                'parameters' => $parameters,
+            ];
+
+            return new Response(200, ['Content-Type' => 'application/json'], '{"result":"ok"}');
+        }]));
+
+        $this->app->instance(CloudinaryService::class, new CloudinaryService($cloudinary, 'docnalyze'));
     }
 
     private function createUser(): User
@@ -45,11 +72,11 @@ class CloudinaryUploadWebhookTest extends TestCase
             'public_id' => $folder.'/contract',
             'version' => 1762542000,
             'resource_type' => 'image',
-            'type' => 'upload',
+            'type' => 'authenticated',
             'format' => 'pdf',
             'bytes' => 48213,
             'original_filename' => 'contract',
-            'secure_url' => 'https://res.cloudinary.com/test-cloud/image/upload/v1762542000/'.$folder.'/contract.pdf',
+            'secure_url' => 'https://res.cloudinary.com/test-cloud/image/authenticated/v1762542000/'.$folder.'/contract.pdf',
         ], $overrides);
     }
 
@@ -154,6 +181,70 @@ class CloudinaryUploadWebhookTest extends TestCase
             ->assertJsonPath('file.bytes', 51000);
 
         $this->assertCount(1, $this->em()->getRepository(File::class)->findAll());
+    }
+
+    public function test_raw_office_upload_is_stored_with_its_delivery_type(): void
+    {
+        $user = $this->createUser();
+        $folder = 'docnalyze/users/'.$user->getId();
+
+        $this->sendWebhook($this->uploadNotification($folder, ['resource_type' => 'raw', 'format' => null, 'public_id' => $folder.'/0199c0de-notes.docx']))
+            ->assertCreated()
+            ->assertJsonPath('file.resource_type', 'raw')
+            ->assertJsonMissingPath('file.secure_url');
+
+        $file = $this->em()->getRepository(File::class)->findOneBy([]);
+        $this->assertSame('authenticated', $file?->getDeliveryType());
+        $this->assertSame([], $this->cloudinaryRequests);
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function outOfPolicyUploads(): array
+    {
+        return [
+            'public delivery type' => [['type' => 'upload']],
+            'image that is not a PDF' => [['format' => 'svg']],
+            'raw file with a disallowed extension' => [['resource_type' => 'raw', 'format' => null, 'public_id' => 'PLACEHOLDER/page.html']],
+            'PDF uploaded as a raw file' => [['resource_type' => 'raw', 'format' => null, 'public_id' => 'PLACEHOLDER/contract.pdf']],
+            'file over the size limit' => [['bytes' => CloudinaryService::MAX_FILE_BYTES + 1]],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    #[DataProvider('outOfPolicyUploads')]
+    public function test_upload_that_breaks_the_upload_policy_is_deleted_and_not_stored(array $overrides): void
+    {
+        $user = $this->createUser();
+        $folder = 'docnalyze/users/'.$user->getId();
+        $notification = $this->uploadNotification($folder, $overrides);
+        $notification['public_id'] = str_replace('PLACEHOLDER', $folder, $notification['public_id']);
+
+        $this->sendWebhook($notification)
+            ->assertOk()
+            ->assertJsonPath('status', 'rejected');
+
+        $this->assertCount(0, $this->em()->getRepository(File::class)->findAll());
+        $this->assertCount(1, $this->cloudinaryRequests);
+        $this->assertSame($notification['resource_type'].'/destroy', $this->cloudinaryRequests[0]['endpoint']);
+        $this->assertSame($notification['public_id'], $this->cloudinaryRequests[0]['parameters']['public_id']);
+        $this->assertSame($notification['type'], $this->cloudinaryRequests[0]['parameters']['type']);
+    }
+
+    public function test_overwrite_that_breaks_the_upload_policy_removes_the_existing_file(): void
+    {
+        $user = $this->createUser();
+        $folder = 'docnalyze/users/'.$user->getId();
+
+        $this->sendWebhook($this->uploadNotification($folder))->assertCreated();
+        $this->sendWebhook($this->uploadNotification($folder, ['bytes' => CloudinaryService::MAX_FILE_BYTES + 1]))
+            ->assertOk()
+            ->assertJsonPath('status', 'rejected');
+
+        $this->assertCount(0, $this->em()->getRepository(File::class)->findAll());
     }
 
     public function test_notification_with_an_invalid_signature_is_rejected(): void

@@ -40,7 +40,6 @@ Route::prefix('files')->name('files.')->middleware('auth:api')->group(function (
     Route::post('upload-signature', [FileController::class, 'uploadSignature'])->middleware('throttle:30,1')->name('upload-signature');
     Route::get('shared', [FileShareController::class, 'sharedWithMe'])->name('shared');
     Route::get('recent', [FileController::class, 'recent'])->name('recent');
-    Route::get('{fileId}/url', [FileController::class, 'signedUrl'])->whereUuid('fileId')->name('signed-url');
     // Only the file's owner manages who it is shared with.
     Route::get('{fileId}/shares', [FileShareController::class, 'index'])->whereUuid('fileId')->name('shares.index');
     Route::post('{fileId}/shares', [FileShareController::class, 'store'])->whereUuid('fileId')->middleware('throttle:30,1')->name('shares.store');
@@ -51,10 +50,10 @@ Route::prefix('files')->name('files.')->middleware('auth:api')->group(function (
 // Syncfusion PDF Viewer client's serviceUrl; each {action} (Load, RenderPdfPages, ...) is forwarded to the PDF Viewer server.
 Route::post('pdfviewer/{action}', PdfViewerProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('pdfviewer');
 
-// Syncfusion Document Editor client's serviceUrl; each {action} (Import, SystemClipboard, ...) is forwarded to the Word Processor server.
+// Syncfusion Document Editor client's serviceUrl; each allowed {action} (Import, SystemClipboard, RestrictEditing) is forwarded to the Word Processor server.
 Route::post('word-processor/{action}', WordProcessorProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('word-processor');
 
-// Syncfusion Spreadsheet client's openUrl/saveUrl; each {action} (open, save) is forwarded to the Spreadsheet server.
+// Syncfusion Spreadsheet client's openUrl/saveUrl; each allowed {action} (open, save) is forwarded to the Spreadsheet server.
 Route::post('spreadsheet/{action}', SpreadsheetProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('spreadsheet');
 
 // Folders are stored in the database and mirrored to Cloudinary; {path} is relative to the user's root folder and may contain slashes.

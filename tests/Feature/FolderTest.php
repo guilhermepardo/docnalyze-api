@@ -173,7 +173,7 @@ class FolderTest extends TestCase
     {
         $file = new File($user, Str::random(32));
         $file->placeIn($folder);
-        $file->updateFromUpload($name, 'image', $name, 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/'.$name.'.pdf');
+        $file->updateFromUpload($name, 'image', 'authenticated', $name, 'pdf', 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/'.$name.'.pdf');
         $this->em()->persist($file);
         $this->em()->flush();
 

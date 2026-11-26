@@ -29,7 +29,7 @@ class RecentFilesTest extends TestCase
     private function createFile(User $user, string $name, ?Folder $folder = null, ?string $format = 'pdf'): File
     {
         $file = new File($user, Str::random(32));
-        $file->updateFromUpload('docnalyze/users/'.$user->getId().'/'.$name, $format === null ? 'raw' : 'image', $name, $format, 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/'.$name);
+        $file->updateFromUpload('docnalyze/users/'.$user->getId().'/'.$name, $format === null ? 'raw' : 'image', 'authenticated', $name, $format, 1024, 1762542000, 'https://res.cloudinary.com/test-cloud/'.$name);
         $file->placeIn($folder);
         $this->em()->persist($file);
         $this->em()->flush();
