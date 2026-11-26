@@ -133,6 +133,19 @@ class PdfViewerProxyTest extends TestCase
         Http::assertSent(fn (Request $request): bool => $request->data() === ['hashId' => 'abc', 'startPage' => '0']);
     }
 
+    public function test_bookmarks_are_forwarded(): void
+    {
+        Http::fake(['http://pdfviewer.test/api/PdfViewer/Bookmarks' => Http::response(['bookmarks' => []], 200)]);
+
+        $this->withToken($this->token())
+            ->postJson('/api/pdfviewer/Bookmarks', ['hashId' => 'abc'])
+            ->assertOk()
+            ->assertJson(['bookmarks' => []]);
+
+        Http::assertSent(fn (Request $request): bool => $request->url() === 'http://pdfviewer.test/api/PdfViewer/Bookmarks'
+            && $request->data() === ['hashId' => 'abc']);
+    }
+
     /**
      * @return array<string, array{0: mixed}>
      */

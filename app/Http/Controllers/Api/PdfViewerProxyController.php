@@ -32,6 +32,7 @@ class PdfViewerProxyController extends SyncfusionProxyController
         'RenderThumbnailImages',
         'RenderAnnotationComments',
         'RenderTaggedContent',
+        'Bookmarks',
         'ValidatePassword',
         'Download',
         'Print',
