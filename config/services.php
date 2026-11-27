@@ -31,10 +31,6 @@ return [
         'url' => env('WORD_PROCESSOR_URL', 'http://localhost:6002'),
     ],
 
-    'spreadsheet' => [
-        'url' => env('SPREADSHEET_URL', 'http://localhost:6003'),
-    ],
-
     'mailgun' => [
         'domain' => env('MAILGUN_DOMAIN'),
         'secret' => env('MAILGUN_SECRET'),

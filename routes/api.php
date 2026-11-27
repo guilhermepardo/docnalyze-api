@@ -7,7 +7,6 @@ use App\Http\Controllers\Api\FileController;
 use App\Http\Controllers\Api\FileShareController;
 use App\Http\Controllers\Api\FolderController;
 use App\Http\Controllers\Api\PdfViewerProxyController;
-use App\Http\Controllers\Api\SpreadsheetProxyController;
 use App\Http\Controllers\Api\WordProcessorProxyController;
 use Illuminate\Support\Facades\Route;
 
@@ -52,9 +51,6 @@ Route::post('pdfviewer/{action}', PdfViewerProxyController::class)->middleware('
 
 // Syncfusion Document Editor client's serviceUrl; each allowed {action} (Import, SystemClipboard, RestrictEditing) is forwarded to the Word Processor server.
 Route::post('word-processor/{action}', WordProcessorProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('word-processor');
-
-// Syncfusion Spreadsheet client's openUrl/saveUrl; each allowed {action} (open, save) is forwarded to the Spreadsheet server.
-Route::post('spreadsheet/{action}', SpreadsheetProxyController::class)->middleware('auth:api')->where('action', '[A-Za-z]+')->name('spreadsheet');
 
 // Folders are stored in the database and mirrored to Cloudinary; {path} is relative to the user's root folder and may contain slashes.
 Route::prefix('folders')->name('folders.')->middleware('auth:api')->group(function () {

@@ -88,16 +88,16 @@ class FileUploadSignatureTest extends TestCase
         $this->em()->flush();
 
         $response = $this->withToken(auth('api')->login($user))
-            ->postJson('/api/files/upload-signature', ['filename' => 'budget.xlsx', 'folder' => 'invoices'])
+            ->postJson('/api/files/upload-signature', ['filename' => 'budget.docx', 'folder' => 'invoices'])
             ->assertOk()
             ->assertJsonPath('upload_url', 'https://api.cloudinary.com/v1_1/test-cloud/raw/upload')
             ->assertJsonPath('fields.folder', 'docnalyze/users/'.$user->getId().'/invoices')
-            ->assertJsonPath('fields.allowed_formats', 'xlsx');
+            ->assertJsonPath('fields.allowed_formats', 'docx');
 
         $fields = $response->json('fields');
 
-        $this->assertStringEndsWith('.xlsx', $fields['public_id']);
-        $this->assertTrue(Str::isUuid(Str::beforeLast($fields['public_id'], '.xlsx')));
+        $this->assertStringEndsWith('.docx', $fields['public_id']);
+        $this->assertTrue(Str::isUuid(Str::beforeLast($fields['public_id'], '.docx')));
         $this->assertSame($this->expectedSignature($fields), $fields['signature']);
     }
 
@@ -108,7 +108,7 @@ class FileUploadSignatureTest extends TestCase
         $this->em()->flush();
         $token = auth('api')->login($user);
 
-        foreach (['page.html', 'image.svg', 'tool.exe', 'macro.docm', 'pdf', 'archive.pdf.zip'] as $filename) {
+        foreach (['page.html', 'image.svg', 'tool.exe', 'macro.docm', 'budget.xlsx', 'legacy.xls', 'pdf', 'archive.pdf.zip'] as $filename) {
             $this->withToken($token)->postJson('/api/files/upload-signature', ['filename' => $filename])
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors('filename');
