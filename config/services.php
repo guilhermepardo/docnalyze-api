@@ -21,14 +21,14 @@ return [
 
     'pdfviewer' => [
         'url' => env('PDFVIEWER_URL', 'http://localhost:6001'),
+        // Must match the server's DOCUMENT_SLIDING_EXPIRATION_TIME (docker-compose.yml passes it the same variable).
+        'document_sliding_expiration_minutes' => (int) env('PDFVIEWER_DOCUMENT_SLIDING_EXPIRATION_TIME', 5),
+        // Cache store holding each file's open document (fileId <-> hashId); null is the default store.
+        'cache_store' => env('PDFVIEWER_CACHE_STORE'),
     ],
 
     'word_processor' => [
         'url' => env('WORD_PROCESSOR_URL', 'http://localhost:6002'),
-    ],
-
-    'spreadsheet' => [
-        'url' => env('SPREADSHEET_URL', 'http://localhost:6003'),
     ],
 
     'mailgun' => [

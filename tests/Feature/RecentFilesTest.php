@@ -126,7 +126,7 @@ class RecentFilesTest extends TestCase
     }
 
     /**
-     * The user's own pdf and docx files and a pdf and xlsx shared with them, opened on consecutive days.
+     * The user's own pdf and docx files and a pdf and doc shared with them, opened on consecutive days.
      *
      * @return array{0: User, 1: array<string, File>}
      */
@@ -138,10 +138,10 @@ class RecentFilesTest extends TestCase
             'own-pdf' => $this->createFile($user, 'own-pdf'),
             'shared-pdf' => $this->createFile($other, 'shared-pdf'),
             'own-docx' => $this->createFile($user, 'own-docx', format: 'docx'),
-            'shared-xlsx' => $this->createFile($other, 'shared-xlsx', format: 'xlsx'),
+            'shared-doc' => $this->createFile($other, 'shared-doc', format: 'doc'),
         ];
         $this->em()->persist(new FileShare($files['shared-pdf'], $user));
-        $this->em()->persist(new FileShare($files['shared-xlsx'], $user));
+        $this->em()->persist(new FileShare($files['shared-doc'], $user));
         $this->em()->flush();
 
         $day = 1;
@@ -165,7 +165,7 @@ class RecentFilesTest extends TestCase
     {
         [$user] = $this->createOpenedOwnAndSharedFiles();
 
-        $this->assertSame(['shared-xlsx', 'own-docx', 'shared-pdf', 'own-pdf'], $this->recentFileNames($user));
+        $this->assertSame(['shared-doc', 'own-docx', 'shared-pdf', 'own-pdf'], $this->recentFileNames($user));
     }
 
     public function test_default_limit_is_twenty_files(): void
@@ -187,7 +187,7 @@ class RecentFilesTest extends TestCase
         [$user] = $this->createOpenedOwnAndSharedFiles();
 
         $this->assertSame(['shared-pdf', 'own-pdf'], $this->recentFileNames($user, '?format=PDF'));
-        $this->assertSame(['shared-xlsx', 'own-docx'], $this->recentFileNames($user, '?format=docx,xlsx'));
+        $this->assertSame(['shared-doc', 'own-docx'], $this->recentFileNames($user, '?format=docx,doc'));
         $this->assertSame(['own-docx', 'own-pdf'], $this->recentFileNames($user, '?format[]=docx&format[]=pdf&ownership=own'));
         $this->assertSame([], $this->recentFileNames($user, '?format=png'));
     }
@@ -197,15 +197,15 @@ class RecentFilesTest extends TestCase
         [$user] = $this->createOpenedOwnAndSharedFiles();
 
         $this->assertSame(['own-docx', 'own-pdf'], $this->recentFileNames($user, '?ownership=own'));
-        $this->assertSame(['shared-xlsx', 'shared-pdf'], $this->recentFileNames($user, '?ownership=shared'));
+        $this->assertSame(['shared-doc', 'shared-pdf'], $this->recentFileNames($user, '?ownership=shared'));
     }
 
     public function test_files_are_ordered_by_last_access_ascending_or_descending(): void
     {
         [$user] = $this->createOpenedOwnAndSharedFiles();
 
-        $this->assertSame(['own-pdf', 'shared-pdf', 'own-docx', 'shared-xlsx'], $this->recentFileNames($user, '?order=asc'));
-        $this->assertSame(['shared-xlsx', 'own-docx', 'shared-pdf', 'own-pdf'], $this->recentFileNames($user, '?order=desc'));
+        $this->assertSame(['own-pdf', 'shared-pdf', 'own-docx', 'shared-doc'], $this->recentFileNames($user, '?order=asc'));
+        $this->assertSame(['shared-doc', 'own-docx', 'shared-pdf', 'own-pdf'], $this->recentFileNames($user, '?order=desc'));
         $this->assertSame(['own-pdf', 'shared-pdf'], $this->recentFileNames($user, '?order=asc&limit=2'));
     }
 

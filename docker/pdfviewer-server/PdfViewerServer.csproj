@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>PdfViewerServer</RootNamespace>
+    <!-- Workstation GC: one small heap that hands memory back to the OS, instead of one heap per core. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      Keep the Syncfusion version in step with the client packages (@syncfusion/ej2-*-pdfviewer) and the
+      license key. DocumentResidency reaches into internal Syncfusion types: the server refuses to start if
+      they are gone, but after an upgrade also check that Redis still holds the documents (see that class).
+    -->
+    <PackageReference Include="Syncfusion.EJ2.PdfViewer.AspNet.Core" Version="35.1.37" />
+    <!-- Skia's native library for Linux, which the Syncfusion packages leave to the app (the stock image adds it too). -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.150.1" />
+    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.15" />
+  </ItemGroup>
+
+</Project>

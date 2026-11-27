@@ -1,6 +1,7 @@
 # Every published port is bound to 127.0.0.1: the API (run on the host) reaches these services through
 # localhost, and nothing else should. The Syncfusion servers have no authentication of their own and must
-# only be reached through the API's authenticated proxy; MySQL and phpMyAdmin hold every user's data.
+# only be reached through the API's authenticated proxy; MySQL and phpMyAdmin hold every user's data, and
+# Redis holds the documents open in the PDF viewer.
 services:
   mysql:
     image: mysql:8.4
@@ -37,14 +38,57 @@ services:
       mysql:
         condition: service_healthy
 
+  # The PDF viewer's loaded documents (DB 0) and the API's cache (REDIS_CACHE_DB, see .env.example). Nothing in it
+  # needs to survive a restart (a viewer whose document is gone loads it again; the API keeps what must last, such
+  # as the JWT blacklist, in MySQL), so persistence is off. Every document key gets a sliding TTL
+  # (PDFVIEWER_DOCUMENT_SLIDING_EXPIRATION_TIME), so when it is full Redis evicts the least recently used keys
+  # with a TTL, in any DB.
+  redis:
+    image: redis:7.4-alpine
+    container_name: docnalyze-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --maxmemory
+      - "${REDIS_MAXMEMORY:-512mb}"
+      - --maxmemory-policy
+      - volatile-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    ports:
+      - "127.0.0.1:${FORWARD_REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Built from docker/pdfviewer-server instead of the stock syncfusion/pdfviewer-server image, which never
+  # uses Redis even when given a connection string: this one keeps loaded documents in Redis only.
   pdfviewer:
-    image: syncfusion/pdfviewer-server:latest
+    build: docker/pdfviewer-server
+    image: docnalyze-pdfviewer-server
     container_name: docnalyze-pdfviewer
     restart: unless-stopped
     ports:
       - "127.0.0.1:${FORWARD_PDFVIEWER_PORT:-6001}:80"
     environment:
       SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
+      # DB 0 is the server's alone; the API's cache uses another (REDIS_CACHE_DB), which `cache:clear` empties.
+      REDIS_CACHE_CONNECTION_STRING: "redis:6379,defaultDatabase=0"
+      # Minutes a loaded document stays in Redis after its last request.
+      DOCUMENT_SLIDING_EXPIRATION_TIME: "${PDFVIEWER_DOCUMENT_SLIDING_EXPIRATION_TIME:-5}"
+      # Hosts the server may download documents from (comma-separated): where the API's signed URLs point.
+      DOCUMENT_ALLOWED_HOSTS: "${PDFVIEWER_DOCUMENT_ALLOWED_HOSTS:-api.cloudinary.com}"
+      DOCUMENT_MAX_SIZE_MB: "${PDFVIEWER_DOCUMENT_MAX_SIZE_MB:-100}"
+    # The server keeps no documents between requests, so its memory only follows the requests in flight. The
+    # .NET GC sizes its heap from this limit; without one it sees all the host's memory and rarely gives any back.
+    mem_limit: "${PDFVIEWER_MEMORY_LIMIT:-1g}"
+    depends_on:
+      redis:
+        condition: service_healthy
 
   word-processor:
     image: syncfusion/word-processor-server:latest
@@ -52,16 +96,6 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${FORWARD_WORD_PROCESSOR_PORT:-6002}:80"
-    environment:
-      SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
-
-  spreadsheet:
-    image: syncfusion/spreadsheet-server:latest
-    container_name: docnalyze-spreadsheet
-    restart: unless-stopped
-    ports:
-      # This image listens on 8080 inside the container (ASPNETCORE_HTTP_PORTS), not 80.
-      - "127.0.0.1:${FORWARD_SPREADSHEET_PORT:-6003}:8080"
     environment:
       SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
 

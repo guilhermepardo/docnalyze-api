@@ -77,7 +77,7 @@ abstract class SyncfusionProxyController extends Controller
         $response = response($upstream->body(), $upstream->status())
             ->header('Content-Type', $upstream->header('Content-Type') ?: 'application/json');
 
-        // File exports (e.g. spreadsheet save) are downloads; keep their file name.
+        // File exports are downloads; keep their file name.
         if ($upstream->header('Content-Disposition') !== '') {
             $response->header('Content-Disposition', $upstream->header('Content-Disposition'));
         }
@@ -119,7 +119,7 @@ abstract class SyncfusionProxyController extends Controller
 
     /**
      * PHP parses multipart bodies into fields and files and leaves no raw body to forward,
-     * so file uploads (Word import, spreadsheet open) are rebuilt as multipart requests.
+     * so file uploads (e.g. Word import) are rebuilt as multipart requests.
      */
     protected function forwardMultipart(Request $request, string $url): UpstreamResponse
     {

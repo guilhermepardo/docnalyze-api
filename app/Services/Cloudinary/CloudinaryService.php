@@ -33,8 +33,8 @@ class CloudinaryService
         private readonly string $baseFolder,
     ) {}
 
-    /** File formats users may upload: PDF, Word and Excel documents. */
-    public const array ALLOWED_FORMATS = ['pdf', 'doc', 'docx', 'xls', 'xlsx'];
+    /** File formats users may upload: PDF and Word documents. */
+    public const array ALLOWED_FORMATS = ['pdf', 'doc', 'docx'];
 
     /** Largest file accepted, in bytes (20 MB). Checked when the upload webhook arrives. */
     public const int MAX_FILE_BYTES = 20 * 1024 * 1024;
