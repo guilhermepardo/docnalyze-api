@@ -1,5 +1,8 @@
 <?php
 
+use PHPOpenSourceSaver\JWTAuth\Providers\Auth\Illuminate;
+use PHPOpenSourceSaver\JWTAuth\Providers\JWT\Lcobucci;
+
 return [
     /*
     |--------------------------------------------------------------------------
@@ -221,6 +224,20 @@ return [
     'blacklist_enabled' => env('JWT_BLACKLIST_ENABLED', true),
 
     /*
+    |--------------------------------------------------------------------------
+    | Blacklist Cache Store
+    |--------------------------------------------------------------------------
+    |
+    | Cache store (config/cache.php) holding the blacklist; null is the default
+    | store. It must never evict entries: an evicted entry makes a logged-out or
+    | refreshed token valid again. The Redis store does not qualify, since its
+    | Redis evicts keys with a TTL when the PDF viewer's documents fill it.
+    |
+    */
+
+    'blacklist_cache_store' => env('JWT_BLACKLIST_CACHE_STORE', 'database'),
+
+    /*
     | -------------------------------------------------------------------------
     | Blacklist Grace Period
     | -------------------------------------------------------------------------
@@ -294,7 +311,7 @@ return [
         |
         */
 
-        'jwt' => PHPOpenSourceSaver\JWTAuth\Providers\JWT\Lcobucci::class,
+        'jwt' => Lcobucci::class,
 
         /*
         |--------------------------------------------------------------------------
@@ -305,7 +322,7 @@ return [
         |
         */
 
-        'auth' => PHPOpenSourceSaver\JWTAuth\Providers\Auth\Illuminate::class,
+        'auth' => Illuminate::class,
 
         /*
         |--------------------------------------------------------------------------

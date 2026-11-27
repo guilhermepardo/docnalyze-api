@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Entities\User;
 use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
@@ -212,6 +213,23 @@ class AuthTest extends TestCase
 
         $this->withToken($token)->postJson('/api/auth/logout')->assertNoContent();
 
+        auth('api')->forgetUser();
+        $this->app['auth']->forgetGuards();
+
+        $this->withToken($token)->getJson('/api/auth/me')->assertUnauthorized();
+    }
+
+    public function test_logout_keeps_the_blacklist_in_its_own_cache_store_not_the_default_one(): void
+    {
+        config([
+            'cache.stores.jwt-blacklist' => ['driver' => 'array'],
+            'jwt.blacklist_cache_store' => 'jwt-blacklist',
+        ]);
+        $token = auth('api')->login($this->createUser());
+
+        $this->withToken($token)->postJson('/api/auth/logout')->assertNoContent();
+
+        Cache::store()->flush();
         auth('api')->forgetUser();
         $this->app['auth']->forgetGuards();
 

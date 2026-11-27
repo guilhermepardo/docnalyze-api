@@ -38,9 +38,11 @@ services:
       mysql:
         condition: service_healthy
 
-  # Cache for the PDF viewer's loaded documents. Nothing in it needs to survive a restart (a viewer whose
-  # document is gone loads it again), so persistence is off. Every key gets a sliding TTL
-  # (PDFVIEWER_DOCUMENT_SLIDING_EXPIRATION_TIME), so when it is full Redis evicts the least recently used of them.
+  # The PDF viewer's loaded documents (DB 0) and the API's cache (REDIS_CACHE_DB, see .env.example). Nothing in it
+  # needs to survive a restart (a viewer whose document is gone loads it again; the API keeps what must last, such
+  # as the JWT blacklist, in MySQL), so persistence is off. Every document key gets a sliding TTL
+  # (PDFVIEWER_DOCUMENT_SLIDING_EXPIRATION_TIME), so when it is full Redis evicts the least recently used keys
+  # with a TTL, in any DB.
   redis:
     image: redis:7.4-alpine
     container_name: docnalyze-redis
@@ -48,7 +50,7 @@ services:
     command:
       - redis-server
       - --maxmemory
-      - "${REDIS_MAXMEMORY:-256mb}"
+      - "${REDIS_MAXMEMORY:-512mb}"
       - --maxmemory-policy
       - volatile-lru
       - --save
@@ -74,7 +76,8 @@ services:
       - "127.0.0.1:${FORWARD_PDFVIEWER_PORT:-6001}:80"
     environment:
       SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
-      REDIS_CACHE_CONNECTION_STRING: "redis:6379"
+      # DB 0 is the server's alone; the API's cache uses another (REDIS_CACHE_DB), which `cache:clear` empties.
+      REDIS_CACHE_CONNECTION_STRING: "redis:6379,defaultDatabase=0"
       # Minutes a loaded document stays in Redis after its last request.
       DOCUMENT_SLIDING_EXPIRATION_TIME: "${PDFVIEWER_DOCUMENT_SLIDING_EXPIRATION_TIME:-5}"
       # Hosts the server may download documents from (comma-separated): where the API's signed URLs point.

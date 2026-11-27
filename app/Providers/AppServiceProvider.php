@@ -10,11 +10,13 @@ use Doctrine\DBAL\Schema\AbstractAsset;
 use Doctrine\ORM\Configuration;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Factory;
 use LaravelDoctrine\ORM\DoctrineManager;
 use LaravelDoctrine\ORM\Validation\DoctrinePresenceVerifier;
+use PHPOpenSourceSaver\JWTAuth\Providers\Storage\Illuminate as JwtCacheStorage;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -31,6 +33,15 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(GoogleIdTokenVerifier::class, fn (): GoogleIdTokenVerifier => new GoogleIdTokenVerifier(
             config('services.google.client_id'),
         ));
+
+        // Keep the JWT blacklist in its own store (jwt.blacklist_cache_store), one that never evicts entries.
+        $this->app->when(JwtCacheStorage::class)
+            ->needs(CacheRepository::class)
+            ->give(function ($app): CacheRepository {
+                $store = config('jwt.blacklist_cache_store');
+
+                return $app['cache']->store(is_string($store) && $store !== '' ? $store : null);
+            });
 
         // Make `unique` / `exists` validation rules query through Doctrine
         // (e.g. 'unique:App\Entities\User,email'). laravel-doctrine's deferred

@@ -1,5 +1,5 @@
-using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Extensions.Caching.Distributed;
 using Syncfusion.EJ2.PdfViewer;
 
 namespace PdfViewerServer;
@@ -9,7 +9,7 @@ namespace PdfViewerServer;
 /// request and response bodies of Syncfusion's stock web service: a JSON object in, Syncfusion's result as
 /// JSON (or a plain string) out, as text/plain. Annotation and form field import and export are left out.
 /// </summary>
-public sealed class PdfViewerActions(DocumentResidency residency, DocumentLocks locks, DocumentSource documents)
+public sealed class PdfViewerActions(DocumentResidency residency, DocumentLocks locks, DocumentSource documents, IDistributedCache cache)
 {
     private const string TextContentType = "text/plain; charset=utf-8";
 
@@ -53,21 +53,37 @@ public sealed class PdfViewerActions(DocumentResidency residency, DocumentLocks 
         };
     }
 
+    /// <summary>
+    /// Caches the document under the request's hashId, which Load requires: it is never derived from the
+    /// content (Syncfusion's default, an MD5 anyone holding the file could work out). The server is only
+    /// reachable through the proxy (bound to 127.0.0.1), which makes the hashIds itself, one per file shared by
+    /// its viewers, and ignores any the browser sends, so the hashId given here is trusted as it is.
+    ///
+    /// A document already cached under the hashId is not downloaded again: Syncfusion's Load still needs the
+    /// document's bytes, so it gets the cached ones, and then answers from the cached document (checking the
+    /// password it was cached with, if any) without writing it again. The lease is held while downloading, so
+    /// simultaneous first Loads of a document download it once.
+    /// </summary>
     private async Task<IResult> LoadAsync(Dictionary<string, string?> request, CancellationToken cancellationToken)
     {
-        (MemoryStream? document, string? error) = await documents.FetchAsync(request, cancellationToken);
+        if (!request.TryGetValue("hashId", out string? hashId) || string.IsNullOrEmpty(hashId))
+        {
+            return Results.Text("hashId is required.", TextContentType, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        using IDisposable lease = await locks.AcquireAsync(hashId, cancellationToken);
+        MemoryStream? document = await CachedDocumentAsync(hashId, cancellationToken);
 
         if (document is null)
         {
-            return Results.Text(error, TextContentType, statusCode: StatusCodes.Status422UnprocessableEntity);
+            (document, string? error) = await documents.FetchAsync(request, cancellationToken);
+
+            if (document is null)
+            {
+                return Results.Text(error, TextContentType, statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
         }
 
-        // The same ID Syncfusion gives the document when the client does not send one.
-        string hashId = request.TryGetValue("hashId", out string? requested) && !string.IsNullOrEmpty(requested)
-            ? requested
-            : Convert.ToBase64String(MD5.HashData(document.GetBuffer().AsSpan(0, (int)document.Length)));
-
-        using IDisposable lease = await locks.AcquireAsync(hashId, cancellationToken);
         PdfRenderer renderer = residency.CreateRenderer();
 
         try
@@ -78,6 +94,19 @@ public sealed class PdfViewerActions(DocumentResidency residency, DocumentLocks 
         {
             residency.Release(hashId, renderer);
         }
+    }
+
+    /// <summary>The bytes of the document cached under <paramref name="hashId"/> (Syncfusion's keys), if it is.</summary>
+    private async Task<MemoryStream?> CachedDocumentAsync(string hashId, CancellationToken cancellationToken)
+    {
+        if (await cache.GetAsync(DocumentResidency.DocumentInfoKey + hashId, cancellationToken) is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        return await cache.GetAsync(DocumentResidency.DocumentContentKey + hashId, cancellationToken) is { Length: > 0 } content
+            ? new MemoryStream(content, 0, content.Length, writable: false, publiclyVisible: true)
+            : null;
     }
 
     /// <summary>
@@ -124,6 +153,7 @@ public sealed class PdfViewerActions(DocumentResidency residency, DocumentLocks 
                 case "Download":
                     return Results.Text(renderer.GetDocumentAsBase64(request!), TextContentType);
 
+                // The proxy answers Unload itself (documents are shared); this serves direct calls only.
                 case "Unload":
                     openedStreamId = residency.Open(hashId);
                     renderer.ClearCache(request!);

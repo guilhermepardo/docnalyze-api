@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Entities\File;
 use App\Entities\FileShare;
 use App\Entities\User;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -90,7 +91,7 @@ class FileShareTest extends TestCase
 
         $this->assertSame(1, $this->shareCount());
 
-        Http::fake(['*' => Http::response(['pageCount' => 1], 200)]);
+        Http::fake(fn (Request $request) => Http::response(['pageCount' => 1, 'hashId' => json_decode($request->body(), true)['hashId']], 200));
 
         $this->withToken($this->token($recipient))
             ->postJson('/api/pdfviewer/Load', ['document' => $file->getId(), 'isFileName' => 'true'])

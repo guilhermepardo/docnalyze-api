@@ -29,7 +29,9 @@ public sealed class DocumentResidency
 {
     private const string DocumentReferenceKey = "PDF_REF";
 
-    private const string DocumentInfoKey = "PDF_INFO";
+    internal const string DocumentInfoKey = "PDF_INFO";
+
+    internal const string DocumentContentKey = "PDF_CONTENT";
 
     private const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
