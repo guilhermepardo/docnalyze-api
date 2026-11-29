@@ -5,10 +5,12 @@ namespace Tests\Feature;
 use App\Entities\File;
 use App\Entities\Folder;
 use App\Entities\User;
+use App\Events\FileUploadProcessed;
 use App\Services\Cloudinary\CloudinaryService;
 use Cloudinary\Cloudinary;
 use GuzzleHttp\Client;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -281,5 +283,71 @@ class CloudinaryUploadWebhookTest extends TestCase
         $this->sendWebhook(['notification_type' => 'delete', 'resources' => []])
             ->assertOk()
             ->assertJsonPath('status', 'ignored');
+    }
+
+    public function test_processed_upload_is_broadcast_to_its_owner_with_the_signature_public_id(): void
+    {
+        Event::fake([FileUploadProcessed::class]);
+        $user = $this->createUser();
+        $folder = 'docnalyze/users/'.$user->getId().'/invoices';
+
+        $this->sendWebhook($this->uploadNotification($folder, ['public_id' => $folder.'/0199a1b2-report.docx']))->assertCreated();
+
+        Event::assertDispatchedTimes(FileUploadProcessed::class, 1);
+        Event::assertDispatched(function (FileUploadProcessed $event) use ($user): bool {
+            $payload = $event->broadcastWith();
+
+            return $event->broadcastOn()[0]->name === 'private-users.'.$user->getId()
+                && $payload['upload_id'] === '0199a1b2-report.docx'
+                && $payload['status'] === FileUploadProcessed::STATUS_PROCESSED
+                && $payload['file']?->getAssetId() === '3515c6000a548515f1134043f9785c2f'
+                && $payload['reason'] === null;
+        });
+    }
+
+    public function test_rejected_upload_is_broadcast_to_its_owner_with_the_reason(): void
+    {
+        Event::fake([FileUploadProcessed::class]);
+        $user = $this->createUser();
+        $folder = 'docnalyze/users/'.$user->getId();
+
+        $this->sendWebhook($this->uploadNotification($folder, ['bytes' => CloudinaryService::MAX_FILE_BYTES + 1]))
+            ->assertJsonPath('status', 'rejected');
+
+        Event::assertDispatched(function (FileUploadProcessed $event) use ($user): bool {
+            $payload = $event->broadcastWith();
+
+            return $event->broadcastOn()[0]->name === 'private-users.'.$user->getId()
+                && $payload['upload_id'] === 'contract'
+                && $payload['status'] === FileUploadProcessed::STATUS_REJECTED
+                && $payload['file'] === null
+                && is_string($payload['reason']) && $payload['reason'] !== '';
+        });
+    }
+
+    public function test_ignored_notifications_are_not_broadcast(): void
+    {
+        Event::fake([FileUploadProcessed::class]);
+        $this->createUser();
+
+        $this->sendWebhook($this->uploadNotification('docnalyze/other'))->assertJsonPath('status', 'ignored');
+
+        Event::assertNotDispatched(FileUploadProcessed::class);
+    }
+
+    public function test_upload_is_still_stored_when_the_websocket_server_is_unreachable(): void
+    {
+        config([
+            'broadcasting.default' => 'reverb',
+            'broadcasting.connections.reverb.key' => 'test-key',
+            'broadcasting.connections.reverb.secret' => 'test-secret',
+            'broadcasting.connections.reverb.app_id' => '1',
+            'broadcasting.connections.reverb.options' => ['host' => '127.0.0.1', 'port' => 1, 'scheme' => 'http', 'useTLS' => false],
+        ]);
+        $user = $this->createUser();
+
+        $this->sendWebhook($this->uploadNotification('docnalyze/users/'.$user->getId()))->assertCreated();
+
+        $this->assertCount(1, $this->em()->getRepository(File::class)->findAll());
     }
 }

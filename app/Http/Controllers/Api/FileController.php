@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Entities\File;
 use App\Entities\FileAccess;
+use App\Entities\FileShare;
+use App\Entities\FolderAccess;
 use App\Entities\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\MoveFileRequest;
@@ -17,6 +19,7 @@ use Cloudinary\Api\Exception\RateLimited;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
 
 class FileController extends Controller
@@ -112,6 +115,35 @@ class FileController extends Controller
         } catch (RateLimited) {
             return response()->json(['message' => 'Cloudinary rate limit reached. Try again later.'], 429);
         }
+    }
+
+    /**
+     * Delete one of the user's files: its Cloudinary asset first, then its record along with its shares and
+     * access history (also the folder activity about it). An asset already gone from Cloudinary does not stop the delete.
+     */
+    public function destroy(string $fileId): JsonResponse|Response
+    {
+        $file = $this->findUsersFile($fileId);
+
+        if ($file === null) {
+            return response()->json(['message' => 'File not found.'], 404);
+        }
+
+        try {
+            $this->cloudinary->destroyAsset($file->getPublicId(), $file->getResourceType(), $file->getDeliveryType());
+        } catch (RateLimited) {
+            return response()->json(['message' => 'Cloudinary rate limit reached. Try again later.'], 429);
+        }
+
+        $this->em->wrapInTransaction(function () use ($file): void {
+            // The foreign keys cascade too, but not every connection enforces them (SQLite).
+            foreach ([FileShare::class, FileAccess::class, FolderAccess::class] as $entity) {
+                $this->em->createQuery("DELETE FROM {$entity} row WHERE row.file = :file")->setParameter('file', $file)->execute();
+            }
+            $this->em->remove($file);
+        });
+
+        return response()->noContent();
     }
 
     /**

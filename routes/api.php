@@ -44,6 +44,7 @@ Route::prefix('files')->name('files.')->middleware('auth:api')->group(function (
     Route::post('{fileId}/shares', [FileShareController::class, 'store'])->whereUuid('fileId')->middleware('throttle:30,1')->name('shares.store');
     Route::delete('{fileId}/shares/{userId}', [FileShareController::class, 'destroy'])->whereUuid(['fileId', 'userId'])->middleware('throttle:30,1')->name('shares.destroy');
     Route::patch('{fileId}', [FileController::class, 'move'])->whereUuid('fileId')->middleware('throttle:30,1')->name('move');
+    Route::delete('{fileId}', [FileController::class, 'destroy'])->whereUuid('fileId')->middleware('throttle:30,1')->name('destroy');
 });
 
 // Syncfusion PDF Viewer client's serviceUrl; each {action} (Load, RenderPdfPages, ...) is forwarded to the PDF Viewer server.

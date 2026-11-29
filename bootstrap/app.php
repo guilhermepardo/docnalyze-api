@@ -11,6 +11,11 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    // Private channel auth for the WebSocket server (Reverb): POST /api/broadcasting/auth with the user's JWT.
+    ->withBroadcasting(
+        __DIR__.'/../routes/channels.php',
+        ['prefix' => 'api', 'middleware' => ['auth:api']],
+    )
     ->withMiddleware(function (Middleware $middleware): void {
         //
     })
