@@ -15,6 +15,7 @@
         "laravel-doctrine/migrations": "^3.4",
         "laravel-doctrine/orm": "^3.3",
         "laravel/framework": "^13.17",
+        "laravel/reverb": "^1.0",
         "laravel/tinker": "^3.0",
         "php-open-source-saver/jwt-auth": "^2.10",
         "predis/predis": "^3.8",
