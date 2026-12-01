@@ -5,6 +5,9 @@ namespace Tests\Feature;
 use App\Entities\File;
 use App\Entities\FileShare;
 use App\Entities\User;
+use App\Entities\UserContact;
+use App\Services\Users\ContactService;
+use DateTimeImmutable;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshDoctrineSchema;
@@ -43,10 +46,14 @@ class UserSearchTest extends TestCase
         return $file;
     }
 
+    /**
+     * Shares like the API does: the share, plus the two users becoming contacts of each other.
+     */
     private function share(File $file, User $user): FileShare
     {
         $share = new FileShare($file, $user);
         $this->em()->persist($share);
+        app(ContactService::class)->connect($file->getUser(), $user);
         $this->em()->flush();
 
         return $share;
@@ -59,11 +66,11 @@ class UserSearchTest extends TestCase
 
     public function test_user_routes_require_a_token(): void
     {
-        $this->getJson('/api/users/shared-with')->assertUnauthorized();
+        $this->getJson('/api/users/contacts')->assertUnauthorized();
         $this->getJson('/api/users?search=bob')->assertUnauthorized();
     }
 
-    public function test_lists_each_user_the_owner_shares_files_with_once(): void
+    public function test_lists_each_contact_once(): void
     {
         $owner = $this->createUser('jane@example.com');
         $bob = $this->createUser('bob@example.com', 'Bob', 'Smith');
@@ -75,7 +82,7 @@ class UserSearchTest extends TestCase
         $this->share($first, $ann);
 
         $this->withToken($this->token($owner))
-            ->getJson('/api/users/shared-with')
+            ->getJson('/api/users/contacts')
             ->assertOk()
             ->assertJsonCount(2, 'users')
             ->assertJsonFragment(['id' => $bob->getId(), 'first_name' => 'Bob', 'last_name' => 'Smith', 'email' => 'bob@example.com'])
@@ -83,18 +90,53 @@ class UserSearchTest extends TestCase
             ->assertJsonMissingPath('users.0.created_at');
     }
 
-    public function test_shares_of_other_owners_are_not_listed(): void
+    public function test_people_who_shared_a_file_with_the_user_are_contacts_but_their_recipients_are_not(): void
     {
         $owner = $this->createUser('jane@example.com');
         $other = $this->createUser('other@example.com');
         $this->share($this->createFile($other), $this->createUser('bob@example.com'));
-        // A file shared *with* the owner does not make its owner one of their recipients.
         $this->share($this->createFile($other), $owner);
 
-        $this->withToken($this->token($owner))
-            ->getJson('/api/users/shared-with')
-            ->assertOk()
-            ->assertExactJson(['users' => []]);
+        $this->assertSame(['other@example.com'], $this->withToken($this->token($owner))->getJson('/api/users/contacts')->assertOk()->json('users.*.email'));
+    }
+
+    /**
+     * Backdate a contact entry of the user with this email (in every owner's list), which is otherwise the moment of the latest interaction.
+     */
+    private function setLastInteractionAt(string $at, string $contactEmail): void
+    {
+        $this->em()->createQuery('UPDATE '.UserContact::class.' c SET c.lastInteractionAt = :at WHERE c.contact = :contact')
+            ->setParameter('at', new DateTimeImmutable($at), 'datetime_immutable')
+            ->setParameter('contact', $this->em()->getRepository(User::class)->findOneBy(['email' => $contactEmail]))
+            ->execute();
+        $this->em()->clear();
+    }
+
+    public function test_contacts_are_kept_after_every_share_is_removed_and_listed_by_latest_share(): void
+    {
+        $owner = $this->createUser('jane@example.com');
+        $this->createUser('bob@example.com', 'Bob', 'Smith');
+        $this->createUser('ann@example.com', 'Ann', 'Lee');
+        $file = $this->createFile($owner);
+        $token = $this->token($owner);
+        $url = "/api/files/{$file->getId()}/shares";
+
+        $bobId = $this->withToken($token)->postJson($url, ['email' => 'bob@example.com'])->assertCreated()->json('share.user.id');
+        $this->withToken($token)->postJson($url, ['email' => 'ann@example.com'])->assertCreated();
+        $this->setLastInteractionAt('2026-11-01 09:00:00', 'bob@example.com');
+        $this->setLastInteractionAt('2026-11-02 09:00:00', 'ann@example.com');
+        $this->withToken($token)->deleteJson("{$url}/{$bobId}")->assertNoContent();
+        $this->assertSame(0, count($this->em()->getRepository(FileShare::class)->findBy(['user' => $bobId])));
+
+        $this->assertSame(['ann@example.com', 'bob@example.com'], $this->withToken($token)->getJson('/api/users/contacts')->json('users.*.email'));
+        $this->assertSame(['bob@example.com'], $this->searchEmails($owner, 'smi'));
+
+        // Sharing with Bob again moves him back to the top.
+        $this->withToken($token)->postJson($url, ['email' => 'bob@example.com'])->assertCreated();
+        $this->assertSame(['bob@example.com', 'ann@example.com'], $this->withToken($token)->getJson('/api/users/contacts')->json('users.*.email'));
+
+        // The recipient gets the owner as a contact too.
+        $this->assertSame(['jane@example.com'], $this->withToken($this->token($this->em()->find(User::class, $bobId)))->getJson('/api/users/contacts')->json('users.*.email'));
     }
 
     /**
@@ -139,16 +181,16 @@ class UserSearchTest extends TestCase
             ->assertExactJson(['users' => [['id' => $bob->getId(), 'first_name' => 'Bob', 'last_name' => 'Smith', 'email' => 'bob.smith@example.com']]]);
     }
 
-    public function test_someone_elses_recipients_are_not_searchable_by_name(): void
+    public function test_someone_elses_contacts_are_not_searchable_by_name(): void
     {
         $owner = $this->createUser('alice@example.com', 'Alice', 'Owner');
-        $other = $this->createUser('other@example.com', 'Other', 'Owner');
+        $other = $this->createUser('other@example.com', 'Other', 'Person');
         $this->share($this->createFile($other), $this->createUser('carl@example.com', 'Carl', 'Doe'));
-        // A file shared *with* the owner does not make its owner searchable by name either.
+        // Someone who shared a file with the owner is the owner's contact, found by name.
         $this->share($this->createFile($other), $owner);
 
         $this->assertSame([], $this->searchEmails($owner, 'carl'));
-        $this->assertSame([], $this->searchEmails($owner, 'other'));
+        $this->assertSame(['other@example.com'], $this->searchEmails($owner, 'person'));
     }
 
     public function test_people_already_shared_with_come_first_then_by_name(): void

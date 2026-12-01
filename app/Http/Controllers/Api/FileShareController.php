@@ -9,6 +9,7 @@ use App\Entities\User;
 use App\Events\FileShareChanged;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\ShareFileRequest;
+use App\Services\Users\ContactService;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
@@ -22,7 +23,10 @@ use Throwable;
  */
 class FileShareController extends Controller
 {
-    public function __construct(private readonly EntityManagerInterface $em) {}
+    public function __construct(
+        private readonly EntityManagerInterface $em,
+        private readonly ContactService $contacts,
+    ) {}
 
     /**
      * Users one of the owner's files is shared with, oldest share first.
@@ -65,6 +69,8 @@ class FileShareController extends Controller
             $this->em->persist($share);
             // Sharing is a file action: it puts the file at the top of both users' Recent files.
             $this->em->persist(FileAccess::shared($file, $file->getUser(), $recipient, $request->ip(), $request->userAgent()));
+            // Sharing a file makes the two users contacts of each other (kept after unsharing).
+            $this->contacts->connect($file->getUser(), $recipient);
             $this->em->flush();
         } catch (UniqueConstraintViolationException) {
             return response()->json(['message' => 'The file is already shared with this user.'], 409);

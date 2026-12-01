@@ -2,37 +2,34 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Entities\FileShare;
 use App\Entities\User;
+use App\Entities\UserContact;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Users\SearchUsersRequest;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
 
 /**
- * Finds users to share a file with: those the user already shares files with (by name or part of
- * their email), or anyone else by their exact email. Only the fields needed to pick a user are returned.
+ * Finds users to share a file with: the user's contacts (by name or part of their email), or anyone
+ * else by their exact email. Only the fields needed to pick a user are returned.
  */
 class UserController extends Controller
 {
     public function __construct(private readonly EntityManagerInterface $em) {}
 
     /**
-     * Users the authenticated user currently shares at least one of their files with, most recently
-     * shared with first. Users whose shares were all revoked are no longer listed.
+     * The authenticated user's contacts (see {@see UserContact}), most recent interaction first.
      */
-    public function sharedWith(): JsonResponse
+    public function contacts(): JsonResponse
     {
         /** @var list<User> $users */
         $users = $this->em->createQueryBuilder()
-            ->select('u', 'MAX(s.createdAt) AS HIDDEN lastSharedAt')
+            ->select('u')
             ->from(User::class, 'u')
-            ->join(FileShare::class, 's', 'WITH', 's.user = u')
-            ->join('s.file', 'f')
-            ->where('f.user = :me')
+            ->join(UserContact::class, 'c', 'WITH', 'c.contact = u')
+            ->where('c.owner = :me')
             ->setParameter('me', $this->user()->getId())
-            ->groupBy('u.id')
-            ->orderBy('lastSharedAt', 'DESC')
+            ->orderBy('c.lastInteractionAt', 'DESC')
             ->addOrderBy('u.email', 'ASC')
             ->getQuery()
             ->getResult();
@@ -41,11 +38,10 @@ class UserController extends Controller
     }
 
     /**
-     * Users to share a file with. People the user already shares files with are matched by any part
-     * of their first name, last name, full name ("Jane Doe") or email; anyone else only by their exact
-     * email, so the search never reveals who else is registered. Case-insensitive. People already
-     * shared with come first, then by name. The authenticated user is left out, since files cannot
-     * be shared with oneself.
+     * Users to share a file with. The user's contacts (see {@see self::contacts()}) are matched by any
+     * part of their first name, last name, full name ("Jane Doe") or email; anyone else only by their
+     * exact email, so the search never reveals who else is registered. Case-insensitive. Contacts come
+     * first, then by name. The authenticated user is left out, since files cannot be shared with oneself.
      */
     public function search(SearchUsersRequest $request): JsonResponse
     {
@@ -54,14 +50,14 @@ class UserController extends Controller
 
         /** @var list<User> $users */
         $users = $this->em->createQueryBuilder()
-            ->select('u', "CASE WHEN ({$this->sharesWithUserDql('s1', 'f1')}) > 0 THEN 0 ELSE 1 END AS HIDDEN notSharedWith")
+            ->select('u', "CASE WHEN EXISTS({$this->contactDql('c1')}) THEN 0 ELSE 1 END AS HIDDEN notContact")
             ->from(User::class, 'u')
-            ->where("(({$this->sharesWithUserDql('s2', 'f2')}) > 0 AND (LOWER(CONCAT(u.firstName, ' ', u.lastName)) LIKE :pattern ESCAPE '!' OR LOWER(u.email) LIKE :pattern ESCAPE '!')) OR LOWER(u.email) = :email")
+            ->where("(EXISTS({$this->contactDql('c2')}) AND (LOWER(CONCAT(u.firstName, ' ', u.lastName)) LIKE :pattern ESCAPE '!' OR LOWER(u.email) LIKE :pattern ESCAPE '!')) OR LOWER(u.email) = :email")
             ->andWhere('u.id != :me')
             ->setParameter('pattern', $pattern)
             ->setParameter('email', $request->term())
             ->setParameter('me', $this->user()->getId())
-            ->orderBy('notSharedWith', 'ASC')
+            ->orderBy('notContact', 'ASC')
             ->addOrderBy('u.firstName', 'ASC')
             ->addOrderBy('u.lastName', 'ASC')
             ->addOrderBy('u.email', 'ASC')
@@ -73,17 +69,16 @@ class UserController extends Controller
     }
 
     /**
-     * DQL counting the authenticated user's shares with the outer query's user `u` (bound as `:me`).
-     * Each use in one query needs its own aliases, which DQL requires to be unique.
+     * DQL selecting the authenticated user's (`:me`) contact entry for the outer query's user `u`.
+     * Each use in one query needs its own alias, which DQL requires to be unique.
      */
-    private function sharesWithUserDql(string $shareAlias, string $fileAlias): string
+    private function contactDql(string $alias): string
     {
         return $this->em->createQueryBuilder()
-            ->select("COUNT({$shareAlias}.id)")
-            ->from(FileShare::class, $shareAlias)
-            ->join("{$shareAlias}.file", $fileAlias)
-            ->where("{$shareAlias}.user = u")
-            ->andWhere("{$fileAlias}.user = :me")
+            ->select("{$alias}.id")
+            ->from(UserContact::class, $alias)
+            ->where("{$alias}.owner = :me")
+            ->andWhere("{$alias}.contact = u")
             ->getDQL();
     }
 
