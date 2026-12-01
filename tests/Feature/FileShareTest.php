@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Entities\File;
 use App\Entities\FileShare;
 use App\Entities\User;
+use App\Events\FileShareChanged;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -182,5 +184,41 @@ class FileShareTest extends TestCase
             ->assertJsonMissingPath('files.0.secure_url');
 
         $this->withToken($this->token($owner))->getJson('/api/files/shared')->assertOk()->assertJsonCount(0, 'files');
+    }
+
+    public function test_the_recipient_is_notified_when_a_file_is_shared_with_them_or_their_access_is_removed(): void
+    {
+        Event::fake([FileShareChanged::class]);
+        $owner = $this->createUser('jane@example.com');
+        $recipient = $this->createUser('bob@example.com');
+        $file = $this->createFile($owner);
+        $token = $this->token($owner);
+
+        $this->withToken($token)->postJson("/api/files/{$file->getId()}/shares", ['email' => 'bob@example.com'])->assertCreated();
+        $this->withToken($token)->deleteJson("/api/files/{$file->getId()}/shares/{$recipient->getId()}")->assertNoContent();
+
+        Event::assertDispatchedTimes(FileShareChanged::class, 2);
+        foreach ([FileShareChanged::ACTION_SHARED, FileShareChanged::ACTION_UNSHARED] as $action) {
+            Event::assertDispatched(fn (FileShareChanged $event): bool => $event->action === $action
+                && $event->broadcastOn()[0]->name === 'private-users.'.$recipient->getId()
+                && $event->broadcastAs() === 'file.share'
+                && $event->broadcastWith() === ['file_id' => $file->getId(), 'action' => $action]);
+        }
+    }
+
+    public function test_nobody_is_notified_when_the_share_is_refused(): void
+    {
+        Event::fake([FileShareChanged::class]);
+        $owner = $this->createUser('jane@example.com');
+        $recipient = $this->createUser('bob@example.com');
+        $file = $this->createFile($owner);
+        $this->share($file, $recipient);
+        $token = $this->token($owner);
+
+        $this->withToken($token)->postJson("/api/files/{$file->getId()}/shares", ['email' => 'bob@example.com'])->assertConflict();
+        $this->withToken($token)->deleteJson("/api/files/{$file->getId()}/shares/".Str::uuid7())->assertNotFound();
+        $this->withToken($this->token($recipient))->deleteJson("/api/files/{$file->getId()}/shares/{$recipient->getId()}")->assertNotFound();
+
+        Event::assertNotDispatched(FileShareChanged::class);
     }
 }

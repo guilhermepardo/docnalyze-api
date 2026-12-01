@@ -6,6 +6,7 @@ use App\Entities\File;
 use App\Entities\FileAccess;
 use App\Entities\FileShare;
 use App\Entities\User;
+use App\Events\FileShareChanged;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\ShareFileRequest;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
@@ -13,6 +14,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Throwable;
 
 /**
  * Who can view a file besides its owner. Only the owner manages a file's shares; users it is shared
@@ -68,6 +70,8 @@ class FileShareController extends Controller
             return response()->json(['message' => 'The file is already shared with this user.'], 409);
         }
 
+        $this->notifyRecipient(new FileShareChanged($recipient->getId(), $file->getId(), FileShareChanged::ACTION_SHARED));
+
         return response()->json(['share' => $share], 201);
     }
 
@@ -87,6 +91,8 @@ class FileShareController extends Controller
         // Like sharing, removing access is a file action: it puts the file at the top of the owner's Recent files.
         $this->em->persist(FileAccess::unshared($file, $file->getUser(), $share->getUser(), $request->ip(), $request->userAgent()));
         $this->em->flush();
+
+        $this->notifyRecipient(new FileShareChanged($share->getUser()->getId(), $file->getId(), FileShareChanged::ACTION_UNSHARED));
 
         return response()->json(status: 204);
     }
@@ -111,6 +117,19 @@ class FileShareController extends Controller
                 ];
             }, $shares),
         ]);
+    }
+
+    /**
+     * Broadcasts the change once it is saved. A failed broadcast (the WebSocket server is down) is
+     * only reported: the share was changed, and the recipient sees it the next time their list loads.
+     */
+    private function notifyRecipient(FileShareChanged $event): void
+    {
+        try {
+            broadcast($event);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     private function findOwnFile(string $fileId): ?File
