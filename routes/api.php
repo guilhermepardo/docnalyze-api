@@ -48,11 +48,11 @@ Route::prefix('files')->name('files.')->middleware('auth:api')->group(function (
     Route::delete('{fileId}', [FileController::class, 'destroy'])->whereUuid('fileId')->middleware('throttle:30,1')->name('destroy');
 });
 
-// Picking who to share a file with: users already shared with, or one new user by exact email.
+// Picking who to share a file with: users already shared with, or anyone else by exact email.
 Route::prefix('users')->name('users.')->middleware('auth:api')->group(function () {
+    // Throttled to limit probing which emails are registered.
+    Route::get('/', [UserController::class, 'search'])->middleware('throttle:60,1')->name('search');
     Route::get('shared-with', [UserController::class, 'sharedWith'])->name('shared-with');
-    // Throttled like other share actions, to limit probing which emails are registered.
-    Route::get('lookup', [UserController::class, 'lookup'])->middleware('throttle:30,1')->name('lookup');
 });
 
 // Syncfusion PDF Viewer client's serviceUrl; each {action} (Load, RenderPdfPages, ...) is forwarded to the PDF Viewer server.
