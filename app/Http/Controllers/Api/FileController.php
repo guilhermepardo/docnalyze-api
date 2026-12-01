@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Entities\File;
 use App\Entities\FileAccess;
+use App\Entities\FileAccessType;
 use App\Entities\FileShare;
 use App\Entities\FolderAccess;
 use App\Entities\User;
@@ -43,10 +44,14 @@ class FileController extends Controller
     }
 
     /**
-     * Files the user recently opened (in one of the viewers), ordered by their last access.
-     * Only files the user can still open are listed: their own and those still shared with them.
-     * The folder of files owned by others is left out.
-     * See {@see RecentFilesRequest} for the filters.
+     * Files the user recently acted on, ordered by their latest action: opening a file (in one of the
+     * viewers), sharing one of their files or removing someone's access to it, or having a file
+     * shared with them. Only files the user
+     * can still open are listed: their own and those still shared with them. The folder of files
+     * owned by others is left out. See {@see RecentFilesRequest} for the filters.
+     *
+     * Each file carries its `last_activity`: what that latest action was and who it involved.
+     * `last_accessed_at` is its time, kept for older clients.
      */
     public function recent(RecentFilesRequest $request): JsonResponse
     {
@@ -57,7 +62,7 @@ class FileController extends Controller
             ->select('file', 'owner', 'MAX(access.accessedAt) AS lastAccessedAt')
             ->from(File::class, 'file')
             ->join('file.user', 'owner')
-            ->join(FileAccess::class, 'access', 'WITH', 'access.file = file AND access.user = :user')
+            ->join(FileAccess::class, 'access', 'WITH', 'access.file = file AND '.$this->usersActions('access'))
             ->where(match ($request->ownership()) {
                 'own' => $ownFile,
                 'shared' => $sharedFile,
@@ -67,6 +72,7 @@ class FileController extends Controller
             ->orderBy('lastAccessedAt', $request->direction())
             ->addOrderBy('file.id', $request->direction())
             ->setParameter('user', $this->user())
+            ->setParameter('shared', FileAccessType::Shared)
             ->setMaxResults($request->limit());
 
         if ($request->formats() !== []) {
@@ -77,20 +83,85 @@ class FileController extends Controller
         $rows = $query->getQuery()->getResult();
 
         $userId = $this->user()->getId();
+        $latestActions = $this->latestActions(array_map(fn (array $row): File => $row[0], $rows));
 
         return response()->json([
-            'files' => array_map(function (array $row) use ($userId): array {
+            'files' => array_map(function (array $row) use ($userId, $latestActions): array {
                 $file = $row[0];
                 $owner = $file->getUser();
                 $hiddenFields = $owner->getId() === $userId ? ['user_id'] : ['user_id', 'folder_id'];
+                $action = $latestActions[$file->getId()] ?? null;
 
                 return [
                     ...Arr::except($file->jsonSerialize(), $hiddenFields),
-                    'owner' => ['id' => $owner->getId(), 'first_name' => $owner->getFirstName(), 'last_name' => $owner->getLastName(), 'email' => $owner->getEmail()],
+                    'owner' => $this->person($owner),
                     'last_accessed_at' => new DateTimeImmutable($row['lastAccessedAt'])->format(DATE_ATOM),
+                    'last_activity' => $action === null ? null : [
+                        'type' => $action->getType()->value,
+                        'at' => $action->getAccessedAt()->format(DATE_ATOM),
+                        'user' => $this->person($action->getUser()),
+                        'shared_with' => $action->getSharedWith() === null ? null : $this->person($action->getSharedWith()),
+                    ],
                 ];
             }, $rows),
         ]);
+    }
+
+    /**
+     * DQL condition for the file actions that count for the authenticated user (`:user`): those they
+     * took (opening a file, sharing one of theirs or removing a share) and shares made with them (`:shared` is
+     * {@see FileAccessType::Shared}).
+     */
+    private function usersActions(string $alias): string
+    {
+        return "({$alias}.user = :user OR ({$alias}.type = :shared AND {$alias}.sharedWith = :user))";
+    }
+
+    /**
+     * The authenticated user's latest action on each of these files, keyed by file ID.
+     *
+     * @param  list<File>  $files
+     * @return array<string, FileAccess>
+     */
+    private function latestActions(array $files): array
+    {
+        if ($files === []) {
+            return [];
+        }
+
+        /** @var list<FileAccess> $actions */
+        $actions = $this->em->createQueryBuilder()
+            ->select('access', 'actor', 'sharedWith')
+            ->from(FileAccess::class, 'access')
+            ->join('access.user', 'actor')
+            ->leftJoin('access.sharedWith', 'sharedWith')
+            ->where('access.file IN (:files)')
+            ->andWhere($this->usersActions('access'))
+            ->andWhere('access.accessedAt = (SELECT MAX(latest.accessedAt) FROM '.FileAccess::class.' latest WHERE latest.file = access.file AND '.$this->usersActions('latest').')')
+            ->setParameter('files', $files)
+            ->setParameter('user', $this->user())
+            ->setParameter('shared', FileAccessType::Shared)
+            ->getQuery()
+            ->getResult();
+
+        $latest = [];
+        foreach ($actions as $action) {
+            $fileId = $action->getFile()->getId();
+            // Two actions in the same second: the later UUIDv7 is the later one.
+            if (! isset($latest[$fileId]) || strcmp($action->getId(), $latest[$fileId]->getId()) > 0) {
+                $latest[$fileId] = $action;
+            }
+        }
+
+        return $latest;
+    }
+
+    /**
+     * @return array{id: string, first_name: string, last_name: string, email: string}
+     */
+    private function person(User $user): array
+    {
+        return ['id' => $user->getId(), 'first_name' => $user->getFirstName(), 'last_name' => $user->getLastName(), 'email' => $user->getEmail()];
     }
 
     /**

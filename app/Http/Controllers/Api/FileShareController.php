@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Entities\File;
+use App\Entities\FileAccess;
 use App\Entities\FileShare;
 use App\Entities\User;
 use App\Http\Controllers\Controller;
@@ -10,6 +11,7 @@ use App\Http\Requests\Files\ShareFileRequest;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 
 /**
@@ -59,6 +61,8 @@ class FileShareController extends Controller
 
         try {
             $this->em->persist($share);
+            // Sharing is a file action: it puts the file at the top of both users' Recent files.
+            $this->em->persist(FileAccess::shared($file, $file->getUser(), $recipient, $request->ip(), $request->userAgent()));
             $this->em->flush();
         } catch (UniqueConstraintViolationException) {
             return response()->json(['message' => 'The file is already shared with this user.'], 409);
@@ -70,7 +74,7 @@ class FileShareController extends Controller
     /**
      * Revoke a user's access to one of the owner's files. Signed URLs already handed out stay valid until they expire.
      */
-    public function destroy(string $fileId, string $userId): JsonResponse
+    public function destroy(Request $request, string $fileId, string $userId): JsonResponse
     {
         $file = $this->findOwnFile($fileId);
         $share = $file === null ? null : $this->em->getRepository(FileShare::class)->findOneBy(['file' => $file, 'user' => $userId]);
@@ -80,6 +84,8 @@ class FileShareController extends Controller
         }
 
         $this->em->remove($share);
+        // Like sharing, removing access is a file action: it puts the file at the top of the owner's Recent files.
+        $this->em->persist(FileAccess::unshared($file, $file->getUser(), $share->getUser(), $request->ip(), $request->userAgent()));
         $this->em->flush();
 
         return response()->json(status: 204);

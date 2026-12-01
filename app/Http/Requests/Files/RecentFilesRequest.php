@@ -6,8 +6,9 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
- * Filters for the files the user recently opened. With no filters, both the user's own files and
- * files shared with them are listed, in every format, most recently opened first, 20 at most.
+ * Filters for the files the user recently acted on (opened, shared, or had shared with them). With
+ * no filters, both the user's own files and files shared with them are listed, in every format,
+ * most recent action first, 20 at most.
  */
 class RecentFilesRequest extends FormRequest
 {
@@ -38,7 +39,7 @@ class RecentFilesRequest extends FormRequest
             'format.*' => ['string', 'max:32'],
             // Only the user's own files, or only files other users shared with them; both when absent.
             'ownership' => ['sometimes', 'string', Rule::in(['own', 'shared'])],
-            // By the user's last access to each file.
+            // By the user's latest action on each file (opened, shared, or shared with them).
             'order' => ['sometimes', 'string', Rule::in(['asc', 'desc'])],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
         ];
