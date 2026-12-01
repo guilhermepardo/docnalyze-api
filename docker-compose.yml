@@ -65,6 +65,34 @@ services:
       timeout: 3s
       retries: 20
 
+  # Laravel's queued jobs (QUEUE_CONNECTION=redis), kept apart from `redis`, which drops everything on restart and
+  # evicts keys when the PDF viewer's documents fill it. This one writes every change to an append-only file
+  # (fsync each second, so at most about a second of jobs can be lost on a crash) and refuses new writes when full
+  # instead of evicting jobs.
+  redis-queue:
+    image: redis:7.4-alpine
+    container_name: docnalyze-redis-queue
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - "${REDIS_QUEUE_MAXMEMORY:-128mb}"
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:${FORWARD_REDIS_QUEUE_PORT:-6380}:6379"
+    volumes:
+      - redis-queue-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   # Built from docker/pdfviewer-server instead of the stock syncfusion/pdfviewer-server image, which never
   # uses Redis even when given a connection string: this one keeps loaded documents in Redis only.
   pdfviewer:
@@ -101,6 +129,7 @@ services:
 
 volumes:
   mysql-data:
+  redis-queue-data:
 
 # Fixed subnet outside 172.16.0.0/12, so Docker never overlaps the Hyper-V Default Switch network.
 networks:

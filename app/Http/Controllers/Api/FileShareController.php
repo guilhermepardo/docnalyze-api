@@ -9,12 +9,14 @@ use App\Entities\User;
 use App\Events\FileShareChanged;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\ShareFileRequest;
+use App\Jobs\SendFileSharedEmail;
 use App\Services\Users\ContactService;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Bus;
 use Throwable;
 
 /**
@@ -77,6 +79,7 @@ class FileShareController extends Controller
         }
 
         $this->notifyRecipient(new FileShareChanged($recipient->getId(), $file->getId(), FileShareChanged::ACTION_SHARED));
+        $this->emailRecipient(new SendFileSharedEmail($file->getId(), $recipient->getId()));
 
         return response()->json(['share' => $share], 201);
     }
@@ -133,6 +136,20 @@ class FileShareController extends Controller
     {
         try {
             broadcast($event);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * Queues the email once the share is saved; a queue worker sends it (retrying if the mail provider
+     * fails). A failure to queue it is only reported: the file is shared, and the recipient still
+     * finds it in their Recent files.
+     */
+    private function emailRecipient(SendFileSharedEmail $job): void
+    {
+        try {
+            Bus::dispatch($job);
         } catch (Throwable $e) {
             report($e);
         }
