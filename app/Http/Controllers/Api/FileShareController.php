@@ -3,14 +3,21 @@
 namespace App\Http\Controllers\Api;
 
 use App\Entities\File;
+use App\Entities\FileAccess;
 use App\Entities\FileShare;
 use App\Entities\User;
+use App\Events\FileShareChanged;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\ShareFileRequest;
+use App\Jobs\SendFileSharedEmail;
+use App\Services\Users\ContactService;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Bus;
+use Throwable;
 
 /**
  * Who can view a file besides its owner. Only the owner manages a file's shares; users it is shared
@@ -18,7 +25,10 @@ use Illuminate\Support\Arr;
  */
 class FileShareController extends Controller
 {
-    public function __construct(private readonly EntityManagerInterface $em) {}
+    public function __construct(
+        private readonly EntityManagerInterface $em,
+        private readonly ContactService $contacts,
+    ) {}
 
     /**
      * Users one of the owner's files is shared with, oldest share first.
@@ -59,10 +69,17 @@ class FileShareController extends Controller
 
         try {
             $this->em->persist($share);
+            // Sharing is a file action: it puts the file at the top of both users' Recent files.
+            $this->em->persist(FileAccess::shared($file, $file->getUser(), $recipient, $request->ip(), $request->userAgent()));
+            // Sharing a file makes the two users contacts of each other (kept after unsharing).
+            $this->contacts->connect($file->getUser(), $recipient);
             $this->em->flush();
         } catch (UniqueConstraintViolationException) {
             return response()->json(['message' => 'The file is already shared with this user.'], 409);
         }
+
+        $this->notifyRecipient(new FileShareChanged($recipient->getId(), $file->getId(), FileShareChanged::ACTION_SHARED));
+        $this->emailRecipient(new SendFileSharedEmail($file->getId(), $recipient->getId()));
 
         return response()->json(['share' => $share], 201);
     }
@@ -70,7 +87,7 @@ class FileShareController extends Controller
     /**
      * Revoke a user's access to one of the owner's files. Signed URLs already handed out stay valid until they expire.
      */
-    public function destroy(string $fileId, string $userId): JsonResponse
+    public function destroy(Request $request, string $fileId, string $userId): JsonResponse
     {
         $file = $this->findOwnFile($fileId);
         $share = $file === null ? null : $this->em->getRepository(FileShare::class)->findOneBy(['file' => $file, 'user' => $userId]);
@@ -80,7 +97,11 @@ class FileShareController extends Controller
         }
 
         $this->em->remove($share);
+        // Like sharing, removing access is a file action: it puts the file at the top of the owner's Recent files.
+        $this->em->persist(FileAccess::unshared($file, $file->getUser(), $share->getUser(), $request->ip(), $request->userAgent()));
         $this->em->flush();
+
+        $this->notifyRecipient(new FileShareChanged($share->getUser()->getId(), $file->getId(), FileShareChanged::ACTION_UNSHARED));
 
         return response()->json(status: 204);
     }
@@ -105,6 +126,33 @@ class FileShareController extends Controller
                 ];
             }, $shares),
         ]);
+    }
+
+    /**
+     * Broadcasts the change once it is saved. A failed broadcast (the WebSocket server is down) is
+     * only reported: the share was changed, and the recipient sees it the next time their list loads.
+     */
+    private function notifyRecipient(FileShareChanged $event): void
+    {
+        try {
+            broadcast($event);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * Queues the email once the share is saved; a queue worker sends it (retrying if the mail provider
+     * fails). A failure to queue it is only reported: the file is shared, and the recipient still
+     * finds it in their Recent files.
+     */
+    private function emailRecipient(SendFileSharedEmail $job): void
+    {
+        try {
+            Bus::dispatch($job);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     private function findOwnFile(string $fileId): ?File

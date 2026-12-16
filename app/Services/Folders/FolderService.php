@@ -6,6 +6,7 @@ namespace App\Services\Folders;
 
 use App\Entities\File;
 use App\Entities\FileAccess;
+use App\Entities\FileAccessType;
 use App\Entities\Folder;
 use App\Entities\FolderAccess;
 use App\Entities\FolderAccessType;
@@ -159,11 +160,14 @@ class FolderService
             FROM App\Entities\FileAccess access
             JOIN access.user user
             WHERE access.file IN (:files)
+              AND access.type = :opened
               AND access.accessedAt = (
-                SELECT MAX(latest.accessedAt) FROM App\Entities\FileAccess latest WHERE latest.file = access.file
+                SELECT MAX(latest.accessedAt) FROM App\Entities\FileAccess latest WHERE latest.file = access.file AND latest.type = :opened
               )
             DQL)
             ->setParameter('files', $files)
+            // Shares are file actions for Recent files only; this listing shows when files were opened.
+            ->setParameter('opened', FileAccessType::Opened)
             ->getResult();
     }
 

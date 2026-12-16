@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Entities\File;
 use App\Entities\FileAccess;
+use App\Entities\FileAccessType;
 use App\Entities\FileShare;
 use App\Entities\Folder;
 use App\Entities\User;
@@ -216,5 +217,104 @@ class RecentFilesTest extends TestCase
         $this->withToken($token)->getJson('/api/files/recent?ownership=everyone')->assertUnprocessable()->assertJsonValidationErrors('ownership');
         $this->withToken($token)->getJson('/api/files/recent?order=newest')->assertUnprocessable()->assertJsonValidationErrors('order');
         $this->withToken($token)->getJson('/api/files/recent?format='.str_repeat('x', 33))->assertUnprocessable()->assertJsonValidationErrors('format.0');
+    }
+
+    /**
+     * @return array{0: User, 1: User, 2: File}
+     */
+    private function shareThroughTheApi(): array
+    {
+        $owner = $this->createUser('owner@example.com');
+        $recipient = $this->createUser('bob@example.com');
+        $file = $this->createFile($owner, 'contract');
+
+        $this->withToken(auth('api')->login($owner))
+            ->postJson("/api/files/{$file->getId()}/shares", ['email' => 'bob@example.com'])
+            ->assertCreated();
+        $this->em()->clear();
+
+        return [$owner, $recipient, $file];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function onlyRecentFile(User $user): array
+    {
+        $files = $this->withToken(auth('api')->login($user))->getJson('/api/files/recent')->assertOk()->json('files');
+        $this->assertCount(1, $files);
+
+        return $files[0];
+    }
+
+    public function test_sharing_a_file_lists_it_for_the_owner_and_the_recipient(): void
+    {
+        [$owner, $recipient, $file] = $this->shareThroughTheApi();
+        $bystander = $this->createUser('carl@example.com');
+
+        foreach ([$owner, $recipient] as $user) {
+            $recent = $this->onlyRecentFile($user);
+            $this->assertSame($file->getId(), $recent['id']);
+            $this->assertSame('shared', $recent['last_activity']['type']);
+            $this->assertSame($owner->getId(), $recent['last_activity']['user']['id']);
+            $this->assertSame($recipient->getId(), $recent['last_activity']['shared_with']['id']);
+            $this->assertSame($recent['last_accessed_at'], $recent['last_activity']['at']);
+        }
+
+        $this->assertSame([], $this->recentFileNames($bystander));
+    }
+
+    public function test_the_latest_action_is_the_one_reported(): void
+    {
+        [$owner, $recipient, $file] = $this->shareThroughTheApi();
+        $this->recordAt('2099-01-01 09:00:00', new FileAccess($this->em()->find(File::class, $file->getId()), $this->em()->find(User::class, $recipient->getId())));
+
+        $recipientsView = $this->onlyRecentFile($recipient);
+        $this->assertSame('opened', $recipientsView['last_activity']['type']);
+        $this->assertSame($recipient->getId(), $recipientsView['last_activity']['user']['id']);
+        $this->assertNull($recipientsView['last_activity']['shared_with']);
+        $this->assertSame('2099-01-01T09:00:00+00:00', $recipientsView['last_accessed_at']);
+
+        // The recipient opening the file is not one of the owner's actions.
+        $this->assertSame('shared', $this->onlyRecentFile($owner)['last_activity']['type']);
+    }
+
+    public function test_removing_access_is_listed_for_the_owner_and_hides_the_file_from_the_recipient(): void
+    {
+        [$owner, $recipient, $file] = $this->shareThroughTheApi();
+
+        $this->withToken(auth('api')->login($owner))
+            ->deleteJson("/api/files/{$file->getId()}/shares/{$recipient->getId()}")
+            ->assertNoContent();
+
+        $this->assertSame([], $this->recentFileNames($recipient));
+
+        $ownersView = $this->onlyRecentFile($owner);
+        $this->assertSame('unshared', $ownersView['last_activity']['type']);
+        $this->assertSame($owner->getId(), $ownersView['last_activity']['user']['id']);
+        $this->assertSame($recipient->getId(), $ownersView['last_activity']['shared_with']['id']);
+    }
+
+    public function test_sharing_again_after_removing_access_lists_the_file_for_the_recipient_again(): void
+    {
+        [$owner, $recipient, $file] = $this->shareThroughTheApi();
+        $token = auth('api')->login($owner);
+
+        $this->withToken($token)->deleteJson("/api/files/{$file->getId()}/shares/{$recipient->getId()}")->assertNoContent();
+        $this->withToken($token)->postJson("/api/files/{$file->getId()}/shares", ['email' => 'bob@example.com'])->assertCreated();
+
+        $this->assertSame('shared', $this->onlyRecentFile($recipient)['last_activity']['type']);
+    }
+
+    public function test_a_share_is_not_reported_as_the_file_being_opened_in_documents(): void
+    {
+        [$owner] = $this->shareThroughTheApi();
+
+        $this->assertCount(1, $this->em()->getRepository(FileAccess::class)->findBy(['type' => FileAccessType::Shared]));
+        $this->withToken(auth('api')->login($owner))
+            ->getJson('/api/folders')
+            ->assertOk()
+            ->assertJsonPath('items.0.name', 'contract')
+            ->assertJsonPath('items.0.last_interaction', null);
     }
 }
