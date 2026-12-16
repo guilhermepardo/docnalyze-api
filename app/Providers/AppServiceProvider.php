@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Services\Cloudinary\CloudinaryService;
 use App\Services\Google\GoogleIdTokenVerifier;
+use App\Services\Qdrant\QdrantClient;
 use Cloudinary\Cloudinary;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\AbstractAsset;
@@ -32,6 +33,12 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->singleton(GoogleIdTokenVerifier::class, fn (): GoogleIdTokenVerifier => new GoogleIdTokenVerifier(
             config('services.google.client_id'),
+        ));
+
+        $this->app->singleton(QdrantClient::class, fn (): QdrantClient => new QdrantClient(
+            (string) config('services.qdrant.url'),
+            config('services.qdrant.api_key') ?: null,
+            (int) config('services.qdrant.timeout'),
         ));
 
         // Keep the JWT blacklist in its own store (jwt.blacklist_cache_store), one that never evicts entries.

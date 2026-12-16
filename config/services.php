@@ -31,6 +31,13 @@ return [
         'url' => env('WORD_PROCESSOR_URL', 'http://localhost:6002'),
     ],
 
+    'qdrant' => [
+        'url' => env('QDRANT_URL', 'http://localhost:6333'),
+        // Empty when the server runs without one (docker-compose.yml passes it the same variable).
+        'api_key' => env('QDRANT_API_KEY'),
+        'timeout' => (int) env('QDRANT_TIMEOUT', 10),
+    ],
+
     'mailgun' => [
         'domain' => env('MAILGUN_DOMAIN'),
         'secret' => env('MAILGUN_SECRET'),
