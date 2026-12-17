@@ -13,6 +13,7 @@ use App\Http\Requests\Files\MoveFileRequest;
 use App\Http\Requests\Files\RecentFilesRequest;
 use App\Http\Requests\Files\UploadSignatureRequest;
 use App\Services\Cloudinary\CloudinaryService;
+use App\Services\Files\FileCommentService;
 use App\Services\Folders\FolderNotFoundException;
 use App\Services\Folders\FolderService;
 use Cloudinary\Api\Exception\NotFound;
@@ -28,6 +29,7 @@ class FileController extends Controller
     public function __construct(
         private readonly CloudinaryService $cloudinary,
         private readonly FolderService $folders,
+        private readonly FileCommentService $comments,
         private readonly EntityManagerInterface $em,
     ) {}
 
@@ -189,8 +191,8 @@ class FileController extends Controller
     }
 
     /**
-     * Delete one of the user's files: its Cloudinary asset first, then its record along with its shares and
-     * access history (also the folder activity about it). An asset already gone from Cloudinary does not stop the delete.
+     * Delete one of the user's files: its Cloudinary asset first, then its record along with its shares,
+     * comments with their annotations, and access history (also the folder activity about it). An asset already gone from Cloudinary does not stop the delete.
      */
     public function destroy(string $fileId): JsonResponse|Response
     {
@@ -211,6 +213,7 @@ class FileController extends Controller
             foreach ([FileShare::class, FileAccess::class, FolderAccess::class] as $entity) {
                 $this->em->createQuery("DELETE FROM {$entity} row WHERE row.file = :file")->setParameter('file', $file)->execute();
             }
+            $this->comments->deleteAllOn($file);
             $this->em->remove($file);
         });
 

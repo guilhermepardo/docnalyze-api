@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CloudinaryWebhookController;
 use App\Http\Controllers\Api\EmailVerificationController;
+use App\Http\Controllers\Api\FileCommentController;
 use App\Http\Controllers\Api\FileController;
 use App\Http\Controllers\Api\FileShareController;
 use App\Http\Controllers\Api\FolderController;
@@ -44,6 +45,12 @@ Route::prefix('files')->name('files.')->middleware('auth:api')->group(function (
     Route::get('{fileId}/shares', [FileShareController::class, 'index'])->whereUuid('fileId')->name('shares.index');
     Route::post('{fileId}/shares', [FileShareController::class, 'store'])->whereUuid('fileId')->middleware('throttle:30,1')->name('shares.store');
     Route::delete('{fileId}/shares/{userId}', [FileShareController::class, 'destroy'])->whereUuid(['fileId', 'userId'])->middleware('throttle:30,1')->name('shares.destroy');
+    // Comments on a file, some with an annotation showing what they are about, for everyone who can open it.
+    // Replies to a comment are loaded on demand: `GET comments?parent_id=`.
+    Route::get('{fileId}/comments', [FileCommentController::class, 'index'])->whereUuid('fileId')->name('comments.index');
+    Route::post('{fileId}/comments', [FileCommentController::class, 'store'])->whereUuid('fileId')->middleware('throttle:60,1')->name('comments.store');
+    Route::patch('{fileId}/comments/{commentId}', [FileCommentController::class, 'update'])->whereUuid(['fileId', 'commentId'])->middleware('throttle:60,1')->name('comments.update');
+    Route::delete('{fileId}/comments/{commentId}', [FileCommentController::class, 'destroy'])->whereUuid(['fileId', 'commentId'])->middleware('throttle:60,1')->name('comments.destroy');
     Route::patch('{fileId}', [FileController::class, 'move'])->whereUuid('fileId')->middleware('throttle:30,1')->name('move');
     Route::delete('{fileId}', [FileController::class, 'destroy'])->whereUuid('fileId')->middleware('throttle:30,1')->name('destroy');
 });
