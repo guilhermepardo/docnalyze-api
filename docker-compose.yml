@@ -1,14 +1,15 @@
-# Every published port is bound to 127.0.0.1: the API (run on the host) reaches these services through
-# localhost, and nothing else should. The Syncfusion servers have no authentication of their own and must
-# only be reached through the API's authenticated proxy; MySQL and phpMyAdmin hold every user's data, and
-# Redis holds the documents open in the PDF viewer.
+# Every published port is bound to all interfaces (0.0.0.0), so the services can be reached from outside this VM
+# (e.g. its Windows host over the Hyper-V Default Switch), not only through localhost. None of them should be
+# reachable from anywhere less trusted: the Syncfusion servers have no authentication of their own (the API's
+# authenticated proxy is meant to be their only client), Redis has no password, and MySQL and phpMyAdmin hold every
+# user's data. Inside the network the containers reach each other by service name, not through these ports.
 services:
   mysql:
     image: mysql:8.4
     container_name: docnalyze-mysql
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FORWARD_DB_PORT:-3306}:3306"
+      - "0.0.0.0:${FORWARD_DB_PORT:-3306}:3306"
     environment:
       MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}"
       MYSQL_DATABASE: "${DB_DATABASE}"
@@ -29,7 +30,7 @@ services:
     container_name: docnalyze-phpmyadmin
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FORWARD_PHPMYADMIN_PORT:-8080}:80"
+      - "0.0.0.0:${FORWARD_PHPMYADMIN_PORT:-8080}:80"
     environment:
       PMA_HOST: mysql
       PMA_PORT: 3306
@@ -58,7 +59,7 @@ services:
       - --appendonly
       - "no"
     ports:
-      - "127.0.0.1:${FORWARD_REDIS_PORT:-6379}:6379"
+      - "0.0.0.0:${FORWARD_REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -84,7 +85,7 @@ services:
       - --maxmemory-policy
       - noeviction
     ports:
-      - "127.0.0.1:${FORWARD_REDIS_QUEUE_PORT:-6380}:6379"
+      - "0.0.0.0:${FORWARD_REDIS_QUEUE_PORT:-6380}:6379"
     volumes:
       - redis-queue-data:/data
     healthcheck:
@@ -92,6 +93,67 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Development container for the API itself, run from the mounted project (code changes apply immediately):
+  # supervisord runs the HTTP server (FORWARD_APP_PORT), the Reverb WebSocket server (FORWARD_REVERB_PORT) and
+  # QUEUE_WORKERS queue workers; see docker/app/supervisord.conf. Run artisan, composer and the tests inside it:
+  # `docker compose exec app php artisan test`.
+  #
+  # Reverb runs with scaling on: every Reverb server publishes the broadcasts it receives on the Redis channel
+  # REVERB_SCALING_CHANNEL of `redis`, and every server subscribed to it delivers them to its own connections, so
+  # more servers can be added behind a load balancer. Pub/sub keeps no keys, so the eviction and lack of
+  # persistence of `redis` do not affect it, and it ignores the DB number.
+  app:
+    build: docker/app
+    image: docnalyze-api-dev
+    container_name: docnalyze-api
+    restart: unless-stopped
+    # tini as PID 1 forwards `docker compose stop` to supervisord, which stops every program cleanly.
+    init: true
+    # Files it writes in the mounted project (storage/, vendor/, migrations) stay owned by the host user.
+    user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
+    ports:
+      - "0.0.0.0:${FORWARD_APP_PORT:-8000}:8000"
+      - "0.0.0.0:${FORWARD_REVERB_PORT:-8090}:8080"
+    volumes:
+      - .:/app
+    # These override .env (Laravel never replaces variables already set): inside the container every service is
+    # reached by its compose name and internal port, not through localhost and the forwarded ports. Browsers still
+    # reach Reverb at the forwarded port (docnalyze-web's VITE_REVERB_* vars); REVERB_HOST/PORT here are only where
+    # the API sends its broadcasts.
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_QUEUE_HOST: redis-queue
+      REDIS_QUEUE_PORT: 6379
+      PDFVIEWER_URL: http://pdfviewer
+      WORD_PROCESSOR_URL: http://word-processor
+      REVERB_SERVER_HOST: 0.0.0.0
+      REVERB_SERVER_PORT: 8080
+      REVERB_HOST: 127.0.0.1
+      REVERB_PORT: 8080
+      REVERB_SCHEME: http
+      REVERB_SCALING_ENABLED: "true"
+      QUEUE_WORKERS: "${QUEUE_WORKERS:-2}"
+      PHP_CLI_SERVER_WORKERS: "${PHP_CLI_SERVER_WORKERS:-4}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/up && wget -q -O /dev/null http://127.0.0.1:8080/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+      pdfviewer:
+        condition: service_started
+      word-processor:
+        condition: service_started
 
   # Built from docker/pdfviewer-server instead of the stock syncfusion/pdfviewer-server image, which never
   # uses Redis even when given a connection string: this one keeps loaded documents in Redis only.
@@ -101,7 +163,7 @@ services:
     container_name: docnalyze-pdfviewer
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FORWARD_PDFVIEWER_PORT:-6001}:80"
+      - "0.0.0.0:${FORWARD_PDFVIEWER_PORT:-6001}:80"
     environment:
       SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
       # DB 0 is the server's alone; the API's cache uses another (REDIS_CACHE_DB), which `cache:clear` empties.
@@ -123,7 +185,7 @@ services:
     container_name: docnalyze-word-processor
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FORWARD_WORD_PROCESSOR_PORT:-6002}:80"
+      - "0.0.0.0:${FORWARD_WORD_PROCESSOR_PORT:-6002}:80"
     environment:
       SYNCFUSION_LICENSE_KEY: "${SYNCFUSION_LICENSE_KEY}"
 
@@ -131,9 +193,10 @@ volumes:
   mysql-data:
   redis-queue-data:
 
-# Fixed subnet outside 172.16.0.0/12, so Docker never overlaps the Hyper-V Default Switch network.
+# A bridge network on a fixed subnet outside 172.16.0.0/12, so Docker never overlaps the Hyper-V Default Switch network.
 networks:
   default:
+    driver: bridge
     ipam:
       config:
         - subnet: 10.250.0.0/24
