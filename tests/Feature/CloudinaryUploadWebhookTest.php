@@ -6,16 +6,21 @@ use App\Entities\File;
 use App\Entities\Folder;
 use App\Entities\User;
 use App\Events\FileUploadProcessed;
+use App\Jobs\DeleteRejectedUpload;
 use App\Services\Cloudinary\CloudinaryService;
+use Cloudinary\Api\Exception\RateLimited;
 use Cloudinary\Cloudinary;
 use GuzzleHttp\Client;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\RequestInterface;
+use RuntimeException;
 use Tests\Concerns\RefreshDoctrineSchema;
 use Tests\TestCase;
 
@@ -29,6 +34,10 @@ class CloudinaryUploadWebhookTest extends TestCase
      * @var list<array{endpoint: string, parameters: array<string, mixed>}>
      */
     private array $cloudinaryRequests = [];
+
+    private int $cloudinaryStatus = 200;
+
+    private string $cloudinaryResponse = '{"result":"ok"}';
 
     protected function setUp(): void
     {
@@ -47,7 +56,7 @@ class CloudinaryUploadWebhookTest extends TestCase
                 'parameters' => $parameters,
             ];
 
-            return new Response(200, ['Content-Type' => 'application/json'], '{"result":"ok"}');
+            return new Response($this->cloudinaryStatus, ['Content-Type' => 'application/json'], $this->cloudinaryResponse);
         }]));
 
         $this->app->instance(CloudinaryService::class, new CloudinaryService($cloudinary, 'docnalyze'));
@@ -185,14 +194,14 @@ class CloudinaryUploadWebhookTest extends TestCase
         $this->assertCount(1, $this->em()->getRepository(File::class)->findAll());
     }
 
-    public function test_raw_office_upload_is_stored_with_its_delivery_type(): void
+    public function test_pdf_upload_is_stored_with_its_delivery_type(): void
     {
         $user = $this->createUser();
         $folder = 'docnalyze/users/'.$user->getId();
 
-        $this->sendWebhook($this->uploadNotification($folder, ['resource_type' => 'raw', 'format' => null, 'public_id' => $folder.'/0199c0de-notes.docx']))
+        $this->sendWebhook($this->uploadNotification($folder))
             ->assertCreated()
-            ->assertJsonPath('file.resource_type', 'raw')
+            ->assertJsonPath('file.resource_type', 'image')
             ->assertJsonMissingPath('file.secure_url');
 
         $file = $this->em()->getRepository(File::class)->findOneBy([]);
@@ -209,6 +218,7 @@ class CloudinaryUploadWebhookTest extends TestCase
             'public delivery type' => [['type' => 'upload']],
             'image that is not a PDF' => [['format' => 'svg']],
             'raw file with a disallowed extension' => [['resource_type' => 'raw', 'format' => null, 'public_id' => 'PLACEHOLDER/page.html']],
+            'Word document' => [['resource_type' => 'raw', 'format' => null, 'public_id' => 'PLACEHOLDER/notes.docx']],
             'PDF uploaded as a raw file' => [['resource_type' => 'raw', 'format' => null, 'public_id' => 'PLACEHOLDER/contract.pdf']],
             'file over the size limit' => [['bytes' => CloudinaryService::MAX_FILE_BYTES + 1]],
         ];
@@ -234,6 +244,64 @@ class CloudinaryUploadWebhookTest extends TestCase
         $this->assertSame($notification['resource_type'].'/destroy', $this->cloudinaryRequests[0]['endpoint']);
         $this->assertSame($notification['public_id'], $this->cloudinaryRequests[0]['parameters']['public_id']);
         $this->assertSame($notification['type'], $this->cloudinaryRequests[0]['parameters']['type']);
+    }
+
+    public function test_rejected_upload_is_deleted_from_the_queue(): void
+    {
+        Queue::fake();
+        $folder = 'docnalyze/users/'.$this->createUser()->getId();
+
+        $this->sendWebhook($this->uploadNotification($folder, ['format' => 'svg']))
+            ->assertOk()
+            ->assertJsonPath('status', 'rejected');
+
+        Queue::assertPushed(DeleteRejectedUpload::class, fn (DeleteRejectedUpload $job): bool => $job->publicId === $folder.'/contract'
+            && $job->resourceType === 'image'
+            && $job->deliveryType === 'authenticated');
+        Queue::assertCount(1);
+        $this->assertSame([], $this->cloudinaryRequests);
+    }
+
+    public function test_webhook_fails_without_changes_when_the_deletion_cannot_be_queued(): void
+    {
+        $folder = 'docnalyze/users/'.$this->createUser()->getId();
+        $this->sendWebhook($this->uploadNotification($folder))->assertCreated();
+        Event::fake([FileUploadProcessed::class]);
+        Bus::shouldReceive('dispatch')->once()->andThrow(new RuntimeException('The queue is down.'));
+
+        $this->sendWebhook($this->uploadNotification($folder, ['format' => 'svg']))->assertServerError();
+
+        $this->assertCount(1, $this->em()->getRepository(File::class)->findAll());
+        Event::assertNotDispatched(FileUploadProcessed::class);
+    }
+
+    public function test_deletion_job_fails_so_it_is_retried_when_cloudinary_returns_an_error(): void
+    {
+        $this->cloudinaryStatus = 420;
+        $this->cloudinaryResponse = '{"error":{"message":"Rate limited"}}';
+
+        $this->expectException(RateLimited::class);
+
+        $this->app->call([new DeleteRejectedUpload('contract', 'image', 'authenticated'), 'handle']);
+    }
+
+    public function test_deletion_job_fails_so_it_is_retried_when_cloudinary_did_not_delete_the_asset(): void
+    {
+        $this->cloudinaryResponse = '{"result":"error"}';
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('did not delete');
+
+        $this->app->call([new DeleteRejectedUpload('contract', 'image', 'authenticated'), 'handle']);
+    }
+
+    public function test_deletion_job_accepts_an_asset_that_is_already_gone(): void
+    {
+        $this->cloudinaryResponse = '{"result":"not found"}';
+
+        $this->app->call([new DeleteRejectedUpload('contract', 'image', 'authenticated'), 'handle']);
+
+        $this->assertCount(1, $this->cloudinaryRequests);
     }
 
     public function test_overwrite_that_breaks_the_upload_policy_removes_the_existing_file(): void

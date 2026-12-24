@@ -80,7 +80,7 @@ class FileUploadSignatureTest extends TestCase
         $this->assertNotSame($first, $second);
     }
 
-    public function test_office_documents_upload_as_raw_files_that_keep_their_extension(): void
+    public function test_upload_signature_for_a_folder_is_scoped_to_that_folder(): void
     {
         $user = new User('Jane', 'Doe', 'jane@example.com', Hash::make('secret-password'));
         $this->em()->persist($user);
@@ -88,16 +88,15 @@ class FileUploadSignatureTest extends TestCase
         $this->em()->flush();
 
         $response = $this->withToken(auth('api')->login($user))
-            ->postJson('/api/files/upload-signature', ['filename' => 'budget.docx', 'folder' => 'invoices'])
+            ->postJson('/api/files/upload-signature', ['filename' => 'budget.pdf', 'folder' => 'invoices'])
             ->assertOk()
-            ->assertJsonPath('upload_url', 'https://api.cloudinary.com/v1_1/test-cloud/raw/upload')
+            ->assertJsonPath('upload_url', 'https://api.cloudinary.com/v1_1/test-cloud/image/upload')
             ->assertJsonPath('fields.folder', 'docnalyze/users/'.$user->getId().'/invoices')
-            ->assertJsonPath('fields.allowed_formats', 'docx');
+            ->assertJsonPath('fields.allowed_formats', 'pdf');
 
         $fields = $response->json('fields');
 
-        $this->assertStringEndsWith('.docx', $fields['public_id']);
-        $this->assertTrue(Str::isUuid(Str::beforeLast($fields['public_id'], '.docx')));
+        $this->assertTrue(Str::isUuid($fields['public_id']));
         $this->assertSame($this->expectedSignature($fields), $fields['signature']);
     }
 
@@ -108,7 +107,7 @@ class FileUploadSignatureTest extends TestCase
         $this->em()->flush();
         $token = auth('api')->login($user);
 
-        foreach (['page.html', 'image.svg', 'tool.exe', 'macro.docm', 'budget.xlsx', 'legacy.xls', 'pdf', 'archive.pdf.zip'] as $filename) {
+        foreach (['page.html', 'image.svg', 'tool.exe', 'contract.docx', 'legacy.doc', 'macro.docm', 'budget.xlsx', 'legacy.xls', 'pdf', 'archive.pdf.zip'] as $filename) {
             $this->withToken($token)->postJson('/api/files/upload-signature', ['filename' => $filename])
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors('filename');
