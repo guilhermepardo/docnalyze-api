@@ -7,10 +7,12 @@ use App\Entities\User;
 use App\Events\FileUploadProcessed;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Cloudinary\UploadNotificationRequest;
+use App\Jobs\DeleteRejectedUpload;
 use App\Services\Cloudinary\CloudinaryService;
 use App\Services\Folders\FolderService;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Bus;
 use Throwable;
 
 /**
@@ -20,8 +22,9 @@ use Throwable;
  * nothing to do with (other notification types, uploads outside a user folder) are acknowledged with 200.
  *
  * Uploads that break the upload policy (see {@see CloudinaryService::uploadPolicyViolation()}) are deleted
- * from Cloudinary and not recorded: the upload signature limits what can be uploaded, and this is the
- * server-side check for whatever it cannot (the file size) or a misconfigured client got through.
+ * from Cloudinary by a queued job ({@see DeleteRejectedUpload}) and not recorded: the upload signature limits
+ * what can be uploaded, and this is the server-side check for whatever it cannot (the file size) or a
+ * misconfigured client got through.
  *
  * Either way the owner is told over their private WebSocket channel ({@see FileUploadProcessed}), so the
  * upload's status can change from processing to processed or rejected in their browser.
@@ -58,7 +61,8 @@ class CloudinaryWebhookController extends Controller
         $violation = $this->cloudinary->uploadPolicyViolation($resourceType, $deliveryType, $format, $publicId, $request->integer('bytes'));
 
         if ($violation !== null) {
-            $this->cloudinary->destroyAsset($publicId, $resourceType, $deliveryType);
+            // Queued before anything else changes: if the queue is down the webhook fails, and Cloudinary delivers it again.
+            Bus::dispatch(new DeleteRejectedUpload($publicId, $resourceType, $deliveryType));
 
             if (! $isNew) {
                 $this->em->remove($file);

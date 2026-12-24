@@ -31,7 +31,7 @@ class UploadSignatureRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'filename.regex' => 'Only '.implode(', ', CloudinaryService::ALLOWED_FORMATS).' files can be uploaded.',
+            'filename.regex' => 'Only '.strtoupper(implode(', ', CloudinaryService::ALLOWED_FORMATS)).' files can be uploaded.',
         ];
     }
 }

@@ -33,8 +33,8 @@ class CloudinaryService
         private readonly string $baseFolder,
     ) {}
 
-    /** File formats users may upload: PDF and Word documents. */
-    public const array ALLOWED_FORMATS = ['pdf', 'doc', 'docx'];
+    /** File formats users may upload: only PDF. Word files uploaded before this limit can still be opened. */
+    public const array ALLOWED_FORMATS = ['pdf'];
 
     /** Largest file accepted, in bytes (20 MB). Checked when the upload webhook arrives. */
     public const int MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -139,14 +139,18 @@ class CloudinaryService
 
     /**
      * Delete an asset from Cloudinary (and from the CDN cache).
+     *
+     * @return string Cloudinary's result: `ok`, or `not found` for an asset that is already gone.
      */
-    public function destroyAsset(string $publicId, string $resourceType, string $type): void
+    public function destroyAsset(string $publicId, string $resourceType, string $type): string
     {
-        $this->cloudinary->uploadApi()->destroy($publicId, [
+        $response = $this->cloudinary->uploadApi()->destroy($publicId, [
             'resource_type' => $resourceType,
             'type' => $type,
             'invalidate' => true,
         ]);
+
+        return (string) ($response['result'] ?? '');
     }
 
     /**

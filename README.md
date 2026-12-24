@@ -1,6 +1,6 @@
 # Docnalyze API
 
-The backend of Docnalyze: a JSON API (Laravel 13, PHP 8.5, Doctrine ORM) where users upload PDF and Office
+The backend of Docnalyze: a JSON API (Laravel 13, PHP 8.5, Doctrine ORM) where users upload PDF
 documents, organise them in folders, open them in the browser, share them and comment on them. The web client is
 [docnalyze-web](../docnalyze-web).
 
