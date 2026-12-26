@@ -115,7 +115,8 @@ class CloudinaryUploadWebhookTest extends TestCase
         $this->sendWebhook($this->uploadNotification($folder))
             ->assertCreated()
             ->assertJsonPath('file.user_id', $user->getId())
-            ->assertJsonPath('file.public_id', $folder.'/contract')
+            ->assertJsonPath('file.upload_id', 'contract')
+            ->assertJsonMissingPath('file.public_id')
             ->assertJsonPath('file.original_filename', 'contract')
             ->assertJsonPath('file.bytes', 48213);
 

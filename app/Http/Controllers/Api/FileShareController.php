@@ -15,7 +15,6 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Bus;
 use Throwable;
 
@@ -120,7 +119,7 @@ class FileShareController extends Controller
                 $owner = $file->getUser();
 
                 return [
-                    ...Arr::except($file->jsonSerialize(), ['user_id', 'folder_id']),
+                    ...$file->toArrayForRecipient(),
                     'owner' => ['id' => $owner->getId(), 'first_name' => $owner->getFirstName(), 'last_name' => $owner->getLastName(), 'email' => $owner->getEmail()],
                     'shared_at' => $share->getCreatedAt()->format(DATE_ATOM),
                 ];
