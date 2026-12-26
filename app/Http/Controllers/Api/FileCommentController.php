@@ -80,24 +80,7 @@ class FileCommentController extends Controller
             $this->notFound('Comment');
         }
 
-        $annotation = $this->comments->findAnnotation($comment);
-        $placement = $request->validated('annotation') ?? [];
-
-        if ($placement !== [] && $annotation === null) {
-            return response()->json(['message' => 'This comment has no annotation.'], 422);
-        }
-
-        if (isset($placement['page_index'])) {
-            $placement['page_index'] = (int) $placement['page_index'];
-        }
-        if (isset($placement['bounds'])) {
-            $placement['bounds'] = $request->bounds();
-        }
-        if (array_key_exists('text', $placement)) {
-            $placement['text'] = (string) $placement['text'];
-        }
-
-        $updated = $this->comments->update($comment, $this->user(), $request->validated('body'), $annotation, $placement);
+        $updated = $this->comments->update($comment, $this->user(), $request->validated('body'));
         $this->notifyOthers($file, $commentId, $comment->getParent()?->getId());
 
         return response()->json(['comment' => $updated]);

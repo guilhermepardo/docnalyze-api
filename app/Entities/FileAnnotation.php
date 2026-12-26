@@ -13,7 +13,7 @@ use JsonSerializable;
 /**
  * A mark or text box a user made on a PDF, kept apart from the file: the stored PDF never changes, and the
  * web client draws the annotations over it each time it is opened. It shows what a {@see FileComment} is about;
- * its author is the comment's, and it is deleted with it.
+ * its author is the comment's, it never changes once made, and it is deleted with it.
  */
 #[ORM\Entity]
 #[ORM\Table(name: 'file_annotations')]
@@ -76,17 +76,6 @@ class FileAnnotation implements JsonSerializable
         $this->file = $comment->getFile();
         $this->viewerId = $viewerId;
         $this->type = $type;
-        $this->change($pageIndex, $bounds, $text, $style);
-    }
-
-    /**
-     * Move, resize, retype or restyle the annotation.
-     *
-     * @param  list<array{x: float, y: float, width: float, height: float}>  $bounds
-     * @param  array<string, string|int|float>  $style
-     */
-    public function change(int $pageIndex, array $bounds, string $text, array $style): void
-    {
         $this->pageIndex = $pageIndex;
         $this->bounds = $bounds;
         $this->text = $text;
@@ -100,41 +89,9 @@ class FileAnnotation implements JsonSerializable
         $this->updatedAt = $this->createdAt;
     }
 
-    #[ORM\PreUpdate]
-    public function onPreUpdate(): void
-    {
-        $this->updatedAt = new DateTimeImmutable;
-    }
-
     public function getComment(): FileComment
     {
         return $this->comment;
-    }
-
-    public function getPageIndex(): int
-    {
-        return $this->pageIndex;
-    }
-
-    /**
-     * @return list<array{x: float, y: float, width: float, height: float}>
-     */
-    public function getBounds(): array
-    {
-        return $this->bounds;
-    }
-
-    public function getText(): string
-    {
-        return $this->text;
-    }
-
-    /**
-     * @return array<string, string|int|float>
-     */
-    public function getStyle(): array
-    {
-        return $this->style;
     }
 
     /**
