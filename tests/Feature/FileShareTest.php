@@ -187,7 +187,10 @@ class FileShareTest extends TestCase
             ->assertJsonCount(1, 'files')
             ->assertJsonPath('files.0.id', $sharedFile->getId())
             ->assertJsonPath('files.0.owner.email', 'jane@example.com')
-            ->assertJsonMissingPath('files.0.secure_url');
+            ->assertJsonMissingPath('files.0.secure_url')
+            ->assertJsonMissingPath('files.0.public_id')
+            ->assertJsonMissingPath('files.0.user_id')
+            ->assertJsonMissingPath('files.0.folder_id');
 
         $this->withToken($this->token($owner))->getJson('/api/files/shared')->assertOk()->assertJsonCount(0, 'files');
     }

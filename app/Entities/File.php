@@ -8,6 +8,8 @@ use App\Entities\Concerns\HasUuid;
 use DateTimeImmutable;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
 use JsonSerializable;
 
 /**
@@ -210,7 +212,19 @@ class File implements JsonSerializable
     }
 
     /**
-     * @return array{id: string, user_id: string, folder_id: ?string, asset_id: string, public_id: string, resource_type: string, original_filename: string, format: ?string, bytes: int, version: int, created_at: string, updated_at: string}
+     * The last part of the public ID: the `public_id` its upload was signed with, which is how the client
+     * that uploaded it knows it.
+     */
+    public function getUploadId(): string
+    {
+        return Str::afterLast($this->publicId, '/');
+    }
+
+    /**
+     * Leaves out the public ID, which spells out where the file is stored. `format` is the extension, so
+     * that clients know the type of `raw` uploads too.
+     *
+     * @return array{id: string, user_id: string, folder_id: ?string, asset_id: string, upload_id: string, resource_type: string, original_filename: string, format: ?string, bytes: int, version: int, created_at: string, updated_at: string}
      */
     public function jsonSerialize(): array
     {
@@ -219,14 +233,25 @@ class File implements JsonSerializable
             'user_id' => $this->user->getId(),
             'folder_id' => $this->folder?->getId(),
             'asset_id' => $this->assetId,
-            'public_id' => $this->publicId,
+            'upload_id' => $this->getUploadId(),
             'resource_type' => $this->resourceType,
             'original_filename' => $this->originalFilename,
-            'format' => $this->format,
+            'format' => $this->getExtension(),
             'bytes' => $this->bytes,
             'version' => $this->version,
             'created_at' => $this->createdAt->format(DATE_ATOM),
             'updated_at' => $this->updatedAt->format(DATE_ATOM),
         ];
+    }
+
+    /**
+     * The file as shown to a user it is shared with: without its owner's ID and folder, nor the
+     * upload ID, which only means something to whoever uploaded it.
+     *
+     * @return array{id: string, asset_id: string, resource_type: string, original_filename: string, format: ?string, bytes: int, version: int, created_at: string, updated_at: string}
+     */
+    public function toArrayForRecipient(): array
+    {
+        return Arr::except($this->jsonSerialize(), ['user_id', 'folder_id', 'upload_id']);
     }
 }

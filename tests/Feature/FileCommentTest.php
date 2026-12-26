@@ -230,7 +230,6 @@ class FileCommentTest extends TestCase
             $this->getJson($this->url("comments?parent_id={$comment['id']}"))->assertNotFound();
             $this->postJson($this->url('comments'), ['body' => 'Hi'])->assertNotFound();
             $this->postJson($this->url('comments'), ['body' => 'Hi', 'parent_id' => $comment['id']])->assertNotFound();
-            $this->patchJson($this->url("comments/{$comment['id']}"), ['annotation' => ['page_index' => 0]])->assertNotFound();
             foreach ([$comment, $reply] as $item) {
                 $this->patchJson($this->url("comments/{$item['id']}"), ['body' => 'Hi'])->assertNotFound();
                 $this->deleteJson($this->url("comments/{$item['id']}"))->assertNotFound();
@@ -253,34 +252,39 @@ class FileCommentTest extends TestCase
         $this->deleteJson("{$url}/{$comment['id']}")->assertNotFound();
     }
 
-    public function test_only_the_author_changes_a_comment_and_its_annotation(): void
+    public function test_only_the_author_changes_a_comment(): void
     {
         $comment = $this->annotate($this->reader);
         $url = $this->url("comments/{$comment['id']}");
 
-        $this->actAs($this->owner)->patchJson($url, ['annotation' => ['text' => 'hijacked']])->assertNotFound();
-        $this->patchJson($url, ['body' => 'hijacked'])->assertNotFound();
+        $this->actAs($this->owner)->patchJson($url, ['body' => 'hijacked'])->assertNotFound();
         $this->deleteJson($url)->assertNotFound();
 
-        $this->actAs($this->reader)->patchJson($url, ['annotation' => ['bounds' => [['x' => 1, 'y' => 2, 'width' => 3, 'height' => 4]]]])
-            ->assertOk()
-            ->assertJsonPath('comment.annotation.bounds.0.width', 3)
-            ->assertJsonPath('comment.annotation.text', 'termination clause')
-            ->assertJsonPath('comment.body', 'Is this still right?')
-            ->assertJsonPath('comment.edited_at', null);
-        $edited = $this->patchJson($url, ['body' => 'Changed'])->assertOk()
+        $edited = $this->actAs($this->reader)->patchJson($url, ['body' => 'Changed'])->assertOk()
             ->assertJsonPath('comment.body', 'Changed')
-            ->assertJsonPath('comment.annotation.bounds.0.width', 3);
+            ->assertJsonPath('comment.annotation', $comment['annotation']);
         $this->assertNotNull($edited->json('comment.edited_at'));
     }
 
-    public function test_an_annotation_cannot_be_changed_on_a_comment_without_one(): void
+    public function test_an_annotation_cannot_be_changed_even_by_its_author(): void
     {
-        $comment = $this->comment($this->reader);
+        $comment = $this->annotate($this->reader);
+        $reply = $this->comment($this->reader, ['parent_id' => $comment['id'], 'annotation' => $this->annotation()]);
+        Event::fake([FileCommentChanged::class]);
+        $change = ['page_index' => 1, 'style' => ['color' => '#000000']];
 
-        $this->patchJson($this->url("comments/{$comment['id']}"), ['body' => 'Changed', 'annotation' => ['page_index' => 1]])->assertUnprocessable();
+        foreach ([$comment, $reply] as $item) {
+            foreach ([['annotation' => $change], ['body' => 'Changed', 'annotation' => $change], ['body' => 'Changed', 'annotation' => null]] as $data) {
+                $this->patchJson($this->url("comments/{$item['id']}"), $data)->assertJsonValidationErrors('annotation');
+            }
+        }
+        $this->em()->clear();
 
-        $this->getJson($this->url('comments'))->assertJsonPath('comments.0.body', 'Is this still right?');
+        $this->getJson($this->url('comments'))
+            ->assertJsonPath('comments.0.body', $comment['body'])
+            ->assertJsonPath('comments.0.annotation', $comment['annotation'])
+            ->assertJsonPath('comments.0.reply_annotations.0.annotation', $reply['annotation']);
+        Event::assertNotDispatched(FileCommentChanged::class);
     }
 
     public function test_replies_are_counted_and_loaded_separately(): void
@@ -313,9 +317,6 @@ class FileCommentTest extends TestCase
         $this->assertSame($reply['annotation']['id'], $replies['See here']['annotation']['id']);
 
         $url = $this->url("comments/{$reply['id']}");
-        $this->patchJson($url, ['annotation' => ['page_index' => 1]])->assertOk()->assertJsonPath('comment.annotation.page_index', 1);
-        $this->actAs($this->reader)->patchJson($url, ['annotation' => ['page_index' => 0]])->assertNotFound();
-
         $this->actAs($this->owner)->deleteJson($url)->assertNoContent();
         $this->assertSame(1, $this->rowsOf(FileAnnotation::class));
     }
@@ -460,7 +461,6 @@ class FileCommentTest extends TestCase
 
         $comment = $this->annotate($this->reader);
         $url = $this->url("comments/{$comment['id']}");
-        $this->patchJson($url, ['annotation' => ['page_index' => 1]])->assertOk();
         $this->patchJson($url, ['body' => 'Changed'])->assertOk();
         $reply = $this->reply($this->reader, $comment['id']);
         $this->deleteJson($this->url("comments/{$reply['id']}"))->assertNoContent();
@@ -468,7 +468,7 @@ class FileCommentTest extends TestCase
 
         $events = Event::dispatched(FileCommentChanged::class)->flatten();
         $this->assertSame(
-            [[$comment['id'], null], [$comment['id'], null], [$comment['id'], null], [$reply['id'], $comment['id']], [$reply['id'], $comment['id']], [$comment['id'], null]],
+            [[$comment['id'], null], [$comment['id'], null], [$reply['id'], $comment['id']], [$reply['id'], $comment['id']], [$comment['id'], null]],
             $events->map(fn (FileCommentChanged $event): array => [$event->broadcastWith()['comment_id'], $event->broadcastWith()['parent_id']])->all(),
         );
         foreach ($events as $event) {

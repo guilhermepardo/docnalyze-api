@@ -91,11 +91,33 @@ class RecentFilesTest extends TestCase
         $this->assertSame($user->getId(), $files[0]['owner']['id']);
         $this->assertSame($other->getId(), $files[2]['owner']['id']);
         $this->assertArrayNotHasKey('folder_id', $files[2], 'Another user\'s folder is not exposed.');
+        $this->assertSame('contract', $files[0]['upload_id']);
+        $this->assertArrayNotHasKey('upload_id', $files[2]);
         foreach ($files as $file) {
             $this->assertArrayNotHasKey('secure_url', $file);
             $this->assertArrayNotHasKey('user_id', $file);
+            $this->assertArrayNotHasKey('public_id', $file, 'It contains the path the file is stored at.');
         }
         $this->assertNotContains($unopened->getId(), array_column($files, 'id'));
+    }
+
+    public function test_the_type_of_a_shared_raw_file_is_known_without_its_public_id(): void
+    {
+        $owner = $this->createUser('owner@example.com');
+        $recipient = $this->createUser();
+        $file = $this->createFile($owner, 'contract.docx', format: null);
+        $this->em()->persist(new FileShare($file, $recipient));
+        $this->em()->persist(new FileAccess($file, $recipient));
+        $this->em()->flush();
+
+        $this->withToken(auth('api')->login($recipient));
+
+        foreach (['/api/files/recent', '/api/files/shared'] as $url) {
+            $this->getJson($url)
+                ->assertOk()
+                ->assertJsonPath('files.0.format', 'docx')
+                ->assertJsonMissingPath('files.0.public_id');
+        }
     }
 
     public function test_files_whose_share_was_revoked_are_left_out(): void

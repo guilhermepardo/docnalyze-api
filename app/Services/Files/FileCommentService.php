@@ -98,7 +98,7 @@ class FileCommentService
         return $this->em->getRepository(FileComment::class)->findOneBy(['id' => $commentId, 'file' => $file]);
     }
 
-    public function findAnnotation(FileComment $comment): ?FileAnnotation
+    private function findAnnotation(FileComment $comment): ?FileAnnotation
     {
         return $this->em->getRepository(FileAnnotation::class)->findOneBy(['comment' => $comment]);
     }
@@ -153,31 +153,20 @@ class FileCommentService
     }
 
     /**
-     * Change what a comment or reply says, its annotation, or both.
+     * Change what a comment or reply says. Its annotation stays as it was made.
      *
-     * @param  ?string  $body  Null keeps it.
-     * @param  array{page_index?: int, bounds?: list<array{x: float, y: float, width: float, height: float}>, text?: string, style?: array<string, string|int|float>}  $placement  What to change in the annotation.
      * @return array<string, mixed>
      */
-    public function update(FileComment $comment, User $user, ?string $body, ?FileAnnotation $annotation, array $placement): array
+    public function update(FileComment $comment, User $user, string $body): array
     {
-        if ($body !== null) {
-            $comment->edit($body);
-        }
-
-        $annotation?->change(
-            $placement['page_index'] ?? $annotation->getPageIndex(),
-            $placement['bounds'] ?? $annotation->getBounds(),
-            $placement['text'] ?? $annotation->getText(),
-            $placement['style'] ?? $annotation->getStyle(),
-        );
+        $comment->edit($body);
         $this->em->flush();
 
         return $this->present(
             $comment,
             $user,
             $this->userIdsWithAccess($comment->getFile()),
-            $annotation,
+            $this->findAnnotation($comment),
             $this->replyCount($comment),
             $this->annotations($comment->getFile(), $comment),
         );

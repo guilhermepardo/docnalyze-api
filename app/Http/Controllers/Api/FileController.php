@@ -91,11 +91,10 @@ class FileController extends Controller
             'files' => array_map(function (array $row) use ($userId, $latestActions): array {
                 $file = $row[0];
                 $owner = $file->getUser();
-                $hiddenFields = $owner->getId() === $userId ? ['user_id'] : ['user_id', 'folder_id'];
                 $action = $latestActions[$file->getId()] ?? null;
 
                 return [
-                    ...Arr::except($file->jsonSerialize(), $hiddenFields),
+                    ...($owner->getId() === $userId ? Arr::except($file->jsonSerialize(), ['user_id']) : $file->toArrayForRecipient()),
                     'owner' => $this->person($owner),
                     'last_accessed_at' => new DateTimeImmutable($row['lastAccessedAt'])->format(DATE_ATOM),
                     'last_activity' => $action === null ? null : [
