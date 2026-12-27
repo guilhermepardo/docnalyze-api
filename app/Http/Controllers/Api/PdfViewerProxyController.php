@@ -179,7 +179,7 @@ class PdfViewerProxyController extends SyncfusionProxyController
 
         if ($upstream->successful()) {
             $this->rememberLoadedDocument($upstream, $hashId, $file, $ownerId);
-            $this->fileAccess->recordAccess($file, $user, $request);
+            $this->fileAccess->recordAccess($file, $user);
         }
 
         return $upstream;

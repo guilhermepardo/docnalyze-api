@@ -2,11 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Entities\Activity;
+use App\Entities\ActivityType;
 use App\Entities\File;
-use App\Entities\FileAccess;
 use App\Entities\Folder;
-use App\Entities\FolderAccess;
-use App\Entities\FolderAccessType;
 use App\Entities\User;
 use App\Services\Cloudinary\CloudinaryService;
 use App\Services\Folders\FolderService;
@@ -367,21 +366,17 @@ class FolderTest extends TestCase
         $this->assertSame($invoices->getId(), $this->em()->find(File::class, $file->getId())?->getFolder()?->getId());
     }
 
-    public function test_moving_a_folder_records_activity_in_the_target_folder_and_every_folder_above_it(): void
+    public function test_moving_a_folder_into_another_folder_is_recorded_once(): void
     {
         $user = $this->createUser();
-        $year = $this->createFolder($user, 'archive/2026');
+        $this->createFolder($user, 'archive/2026');
         $invoices = $this->createFolder($user, 'invoices');
-        $archive = $this->findFolder($user, 'archive');
 
         $this->withToken(auth('api')->login($user))
             ->patchJson('/api/folders/invoices', ['new_path' => 'archive/2026/invoices'])
             ->assertOk();
 
-        $this->assertEqualsCanonicalizing([
-            [$archive?->getId(), FolderAccessType::FolderMoved, $user->getId(), $invoices->getId()],
-            [$year->getId(), FolderAccessType::FolderMoved, $user->getId(), $invoices->getId()],
-        ], $this->folderActivity());
+        $this->assertSame([[ActivityType::FolderMoved, $user->getId(), $invoices->getId()]], $this->activities());
     }
 
     public function test_renaming_a_folder_in_place_or_moving_it_to_the_root_folder_records_no_activity(): void
@@ -393,21 +388,21 @@ class FolderTest extends TestCase
         $this->withToken($token)->patchJson('/api/folders/archive/invoices', ['new_path' => 'archive/bills'])->assertOk();
         $this->withToken($token)->patchJson('/api/folders/archive/bills', ['new_path' => 'bills'])->assertOk();
 
-        $this->assertSame([], $this->folderActivity());
+        $this->assertSame([], $this->activities());
     }
 
     /**
-     * Recorded folder activity as [folder ID, type, user ID, moved folder ID] rows.
+     * Recorded activities as [type, user ID, file or folder ID] rows.
      *
-     * @return list<array{0: string, 1: FolderAccessType, 2: string, 3: ?string}>
+     * @return list<array{0: ActivityType, 1: string, 2: string}>
      */
-    private function folderActivity(): array
+    private function activities(): array
     {
         $this->em()->clear();
 
         return array_map(
-            fn (FolderAccess $access): array => [$access->getFolder()->getId(), $access->getType(), $access->getUser()->getId(), $access->getMovedFolder()?->getId()],
-            $this->em()->getRepository(FolderAccess::class)->findAll(),
+            fn (Activity $activity): array => [$activity->getType(), $activity->getUser()->getId(), $activity->getItem()->getId()],
+            $this->em()->getRepository(Activity::class)->findAll(),
         );
     }
 
@@ -416,56 +411,82 @@ class FolderTest extends TestCase
         $owner = $this->createUser();
         $viewer = $this->createUser('viewer@example.com');
         $invoices = $this->createFolder($owner, 'invoices');
-        $untouched = $this->createFolder($owner, 'untouched');
-        $archive = $this->createFolder($owner, 'archive');
-        $contract = $this->createFile($owner, $invoices, 'contract');
+        $year = $this->createFolder($owner, 'invoices/2026');
+        $similarlyNamed = $this->createFolder($owner, 'invoices_old');
+        $contract = $this->createFile($owner, $year, 'contract');
         $receipt = $this->createFile($owner, null, 'receipt');
         $notes = $this->createFile($owner, null, 'notes');
 
-        // invoices: the contract inside it was opened, then moved in, then later the archive folder was moved in.
-        $this->recordAt('2026-11-01 09:00:00', FolderAccess::fileAccessed($invoices, $viewer, $contract));
-        $this->recordAt('2026-11-02 10:00:00', FolderAccess::fileMoved($invoices, $owner, $contract));
-        $this->recordAt('2026-11-04 12:30:00', FolderAccess::folderMoved($invoices, $owner, $archive));
-        // archive: activity inside it, but the folder itself was moved more recently.
-        $this->recordAt('2026-11-03 08:00:00', FolderAccess::fileAccessed($archive, $viewer, $contract));
-        // receipt: opened twice from the root folder; the later access wins.
-        $this->recordAt('2026-11-01 08:00:00', new FileAccess($receipt, $owner));
-        $this->recordAt('2026-11-05 16:45:00', new FileAccess($receipt, $viewer));
+        $this->recordAt('2026-11-01 09:00:00', new Activity(ActivityType::FolderMoved, $owner, $year));
+        $this->recordAt('2026-11-02 10:00:00', new Activity(ActivityType::FileOpened, $owner, $contract));
+        $this->recordAt('2026-11-03 12:30:00', new Activity(ActivityType::FileCommented, $viewer, $contract));
+        $this->recordAt('2026-11-04 08:00:00', new Activity(ActivityType::FileShared, $owner, $contract, $viewer));
+        // Two in the same second: the later one wins.
+        $this->recordAt('2026-11-05 16:45:00', new Activity(ActivityType::FileOpened, $owner, $receipt));
+        $this->recordAt('2026-11-05 16:45:00', new Activity(ActivityType::FileOpened, $viewer, $receipt));
+        $this->em()->clear();
+        $this->withToken(auth('api')->login($owner));
+
+        $commented = [
+            'type' => 'file_commented',
+            'at' => '2026-11-03T12:30:00+00:00',
+            'user' => ['id' => $viewer->getId(), 'first_name' => 'Jane', 'last_name' => 'Doe'],
+            'item' => ['type' => 'file', 'id' => $contract->getId(), 'name' => 'contract'],
+        ];
+
+        $root = $this->lastInteractionsIn('');
+        $this->assertSame($commented, $root[$invoices->getId()], 'What happens in a subfolder counts for the folders above it.');
+        $this->assertNull($root[$similarlyNamed->getId()]);
+        $this->assertNull($root[$notes->getId()]);
+        $this->assertSame('file_accessed', $root[$receipt->getId()]['type']);
+        $this->assertSame($viewer->getId(), $root[$receipt->getId()]['user']['id']);
+
+        $this->assertSame([$year->getId() => $commented], $this->lastInteractionsIn('/invoices'));
+        $this->assertSame([$contract->getId() => $commented], $this->lastInteractionsIn('/invoices/2026'));
+
+        $this->recordAt('2026-11-06 09:00:00', new Activity(ActivityType::FolderMoved, $this->em()->find(User::class, $owner->getId()), $this->em()->find(Folder::class, $year->getId())));
+
+        $this->assertSame(['type' => 'folder', 'id' => $year->getId(), 'name' => '2026'], $this->lastInteractionsIn('')[$invoices->getId()]['item']);
+        $this->assertSame('folder_moved', $this->lastInteractionsIn('/invoices')[$year->getId()]['type']);
+    }
+
+    public function test_a_files_activities_move_with_it_to_its_new_folder(): void
+    {
+        $owner = $this->createUser();
+        $inbox = $this->createFolder($owner, 'inbox');
+        $archive = $this->createFolder($owner, 'archive');
+        $contract = $this->createFile($owner, $inbox, 'contract');
+        $this->recordAt('2026-11-01 09:00:00', new Activity(ActivityType::FileOpened, $owner, $contract));
+
+        $contract->placeIn($archive);
+        $this->em()->flush();
         $this->em()->clear();
 
-        $items = collect($this->withToken(auth('api')->login($owner))->getJson('/api/folders')->assertOk()->json('items'))->keyBy('id');
-
-        $this->assertSame([
-            'type' => 'folder_moved',
-            'at' => '2026-11-04T12:30:00+00:00',
-            'user' => ['id' => $owner->getId(), 'first_name' => 'Jane', 'last_name' => 'Doe'],
-            'item' => ['type' => 'folder', 'id' => $archive->getId(), 'name' => 'archive'],
-        ], $items[$invoices->getId()]['last_interaction']);
-        $this->assertSame('folder_moved', $items[$archive->getId()]['last_interaction']['type'], 'Moving a folder is its own latest interaction.');
-        $this->assertSame('2026-11-04T12:30:00+00:00', $items[$archive->getId()]['last_interaction']['at']);
-        $this->assertNull($items[$untouched->getId()]['last_interaction']);
-        $this->assertSame('file_accessed', $items[$receipt->getId()]['last_interaction']['type']);
-        $this->assertSame('2026-11-05T16:45:00+00:00', $items[$receipt->getId()]['last_interaction']['at']);
-        $this->assertSame($viewer->getId(), $items[$receipt->getId()]['last_interaction']['user']['id']);
-        $this->assertNull($items[$notes->getId()]['last_interaction']);
-
-        $contractItem = collect($this->withToken(auth('api')->login($owner))->getJson('/api/folders/invoices')->assertOk()->json('items'))->firstWhere('id', $contract->getId());
-        $this->assertSame('file_accessed', $contractItem['last_interaction']['type'], 'Opened (11-03) after it was moved (11-02).');
-        $this->assertSame('2026-11-03T08:00:00+00:00', $contractItem['last_interaction']['at']);
-        $this->assertSame(['type' => 'file', 'id' => $contract->getId(), 'name' => 'contract'], $contractItem['last_interaction']['item']);
+        $interactions = $this->withToken(auth('api')->login($owner))->lastInteractionsIn('');
+        $this->assertNull($interactions[$inbox->getId()]);
+        $this->assertSame($contract->getId(), $interactions[$archive->getId()]['item']['id']);
     }
 
     /**
-     * Persist an access and set its timestamp, which is otherwise the moment it is persisted.
+     * @return array<string, ?array<string, mixed>>
      */
-    private function recordAt(string $accessedAt, FileAccess|FolderAccess $access): void
+    private function lastInteractionsIn(string $path): array
     {
-        $this->em()->persist($access);
+        return array_column($this->getJson('/api/folders'.$path)->assertOk()->json('items'), 'last_interaction', 'id');
+    }
+
+    /**
+     * Persist an activity and set its timestamp, which is otherwise the moment it is persisted.
+     */
+    private function recordAt(string $accessedAt, Activity $activity): void
+    {
+        $this->em()->persist($activity);
         $this->em()->flush();
-        $this->em()->createQuery('UPDATE '.$access::class.' access SET access.accessedAt = :at WHERE access.id = :id')
+        $this->em()->createQuery('UPDATE '.Activity::class.' activity SET activity.occurredAt = :at WHERE activity.id = :id')
             ->setParameter('at', new DateTimeImmutable($accessedAt), 'datetime_immutable')
-            ->setParameter('id', $access->getId())
+            ->setParameter('id', $activity->getId())
             ->execute();
+        $this->em()->refresh($activity);
     }
 
     public function test_renaming_fails_when_the_folder_is_missing_or_the_destination_exists(): void

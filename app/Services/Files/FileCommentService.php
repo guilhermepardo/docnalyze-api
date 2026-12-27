@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Files;
 
+use App\Entities\ActivityType;
 use App\Entities\File;
 use App\Entities\FileAnnotation;
 use App\Entities\FileAnnotationType;
 use App\Entities\FileComment;
 use App\Entities\FileShare;
 use App\Entities\User;
+use App\Services\Activities\ActivityService;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -20,7 +22,10 @@ use Doctrine\ORM\EntityManagerInterface;
  */
 class FileCommentService
 {
-    public function __construct(private readonly EntityManagerInterface $em) {}
+    public function __construct(
+        private readonly EntityManagerInterface $em,
+        private readonly ActivityService $activities,
+    ) {}
 
     /**
      * The file's main comments, last written or edited first, each with its annotation, if any, how many replies
@@ -104,6 +109,8 @@ class FileCommentService
     }
 
     /**
+     * Save a comment or reply, with its annotation, if any, and record that its author commented on the file.
+     *
      * @param  ?array{viewer_id: string, type: FileAnnotationType, page_index: int, bounds: list<array{x: float, y: float, width: float, height: float}>, text: string, style: array<string, string|int|float>}  $annotation
      * @param  ?FileComment  $parent  The main comment it replies to, on the same file.
      * @return array<string, mixed>
@@ -112,6 +119,7 @@ class FileCommentService
     {
         $comment = new FileComment($file, $author, $body, $parent);
         $this->em->persist($comment);
+        $this->activities->record(ActivityType::FileCommented, $author, $file);
 
         $saved = $annotation === null ? null : new FileAnnotation(
             $comment,

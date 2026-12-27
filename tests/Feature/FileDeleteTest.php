@@ -2,8 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Entities\Activity;
+use App\Entities\ActivityType;
 use App\Entities\File;
-use App\Entities\FileAccess;
 use App\Entities\FileShare;
 use App\Entities\User;
 use App\Services\Cloudinary\CloudinaryService;
@@ -107,7 +108,7 @@ class FileDeleteTest extends TestCase
         $other = $this->createUser('john@example.com');
         $file = $this->createFile($user);
         $this->em()->persist(new FileShare($file, $other));
-        $this->em()->persist(new FileAccess($file, $other));
+        $this->em()->persist(new Activity(ActivityType::FileOpened, $other, $file));
         $this->em()->flush();
 
         $this->withToken(auth('api')->login($user))
@@ -116,7 +117,7 @@ class FileDeleteTest extends TestCase
 
         $this->em()->clear();
         $this->assertCount(0, $this->em()->getRepository(FileShare::class)->findAll());
-        $this->assertCount(0, $this->em()->getRepository(FileAccess::class)->findAll());
+        $this->assertCount(0, $this->em()->getRepository(Activity::class)->findAll());
     }
 
     public function test_file_already_gone_from_cloudinary_is_still_deleted(): void

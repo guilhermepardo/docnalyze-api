@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Entities\Activity;
+use App\Entities\ActivityType;
 use App\Entities\File;
 use App\Entities\FileAnnotation;
 use App\Entities\FileComment;
@@ -169,6 +171,35 @@ class FileCommentTest extends TestCase
         $this->assertSame('#FFDF56', $listed['annotation']['style']['color']);
     }
 
+    public function test_new_comments_and_replies_are_recorded_as_activities(): void
+    {
+        $this->withHeader('User-Agent', 'Docnalyze test');
+        $comment = $this->comment($this->owner);
+        $this->reply($this->reader, $comment['id']);
+
+        $this->actAs($this->owner)->patchJson($this->url("comments/{$comment['id']}"), ['body' => 'Changed'])->assertOk();
+        $this->deleteJson($this->url("comments/{$comment['id']}"))->assertNoContent();
+        $this->em()->clear();
+
+        $activities = $this->em()->getRepository(Activity::class)->findBy([], ['id' => 'ASC']);
+
+        $this->assertSame(
+            [$this->owner->getId(), $this->reader->getId()],
+            array_map(fn (Activity $activity): string => $activity->getUser()->getId(), $activities),
+        );
+        foreach ($activities as $activity) {
+            $this->assertSame(ActivityType::FileCommented, $activity->getType());
+            $this->assertSame($this->file->getId(), $activity->getItem()->getId());
+            $this->assertNull($activity->getTargetUser());
+            $this->assertSame('127.0.0.1', $activity->getIpAddress());
+            $this->assertSame('Docnalyze test', $activity->getUserAgent());
+        }
+
+        $this->getJson('/api/files/recent')->assertOk()
+            ->assertJsonPath('files.0.id', $this->file->getId())
+            ->assertJsonPath('files.0.last_activity.type', 'commented');
+    }
+
     public function test_an_annotation_cannot_be_saved_twice(): void
     {
         $data = ['body' => 'Hi', 'annotation' => $this->annotation()];
@@ -177,6 +208,7 @@ class FileCommentTest extends TestCase
         $this->postJson($this->url('comments'), $data)->assertConflict();
 
         $this->assertSame(1, $this->rowsOf(FileComment::class));
+        $this->assertSame(1, $this->rowsOf(Activity::class));
     }
 
     /**

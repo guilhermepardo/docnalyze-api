@@ -2,12 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Entities\Activity;
+use App\Entities\ActivityType;
 use App\Entities\File;
-use App\Entities\FileAccess;
 use App\Entities\FileShare;
 use App\Entities\Folder;
-use App\Entities\FolderAccess;
-use App\Entities\FolderAccessType;
 use App\Entities\User;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -126,12 +125,11 @@ class WordProcessorProxyTest extends TestCase
         ]);
 
         $this->em()->clear();
-        $accesses = $this->em()->getRepository(FileAccess::class)->findBy(['file' => $file->getId()]);
-        $this->assertCount(1, $accesses);
-        $this->assertSame($user->getId(), $accesses[0]->getUser()->getId());
-        $this->assertSame('TestBrowser/1.0', $accesses[0]->getUserAgent());
-        $this->assertSame('127.0.0.1', $accesses[0]->getIpAddress());
-        $this->assertSame([], $this->em()->getRepository(FolderAccess::class)->findAll(), 'A file in the root folder records no folder activity.');
+        $activities = $this->em()->getRepository(Activity::class)->findBy(['file' => $file->getId()]);
+        $this->assertCount(1, $activities);
+        $this->assertSame($user->getId(), $activities[0]->getUser()->getId());
+        $this->assertSame('TestBrowser/1.0', $activities[0]->getUserAgent());
+        $this->assertSame('127.0.0.1', $activities[0]->getIpAddress());
     }
 
     public function test_a_file_uploaded_before_authenticated_delivery_is_fetched_as_a_public_upload(): void
@@ -146,16 +144,14 @@ class WordProcessorProxyTest extends TestCase
             && $this->queryOf($request->url())['type'] === 'upload');
     }
 
-    public function test_a_file_shared_with_the_user_can_be_imported_and_records_folder_activity(): void
+    public function test_a_file_shared_with_the_user_can_be_imported_and_is_recorded_once_whatever_its_folder(): void
     {
         $this->fakeServices();
         $owner = $this->createUser('owner@example.com');
         $invoices = new Folder($owner, null, 'invoices');
         $year = new Folder($owner, $invoices, '2026');
-        $sibling = new Folder($owner, $invoices, '2025');
-        foreach ([$invoices, $year, $sibling] as $folder) {
-            $this->em()->persist($folder);
-        }
+        $this->em()->persist($invoices);
+        $this->em()->persist($year);
         $file = $this->createFile($owner);
         $file->placeIn($year);
         $viewer = $this->createUser('viewer@example.com');
@@ -165,18 +161,11 @@ class WordProcessorProxyTest extends TestCase
         $this->withToken($this->token($viewer))->postJson('/api/word-processor/Import', ['fileId' => $file->getId()])->assertOk();
 
         $this->em()->clear();
-        $folderAccesses = $this->em()->getRepository(FolderAccess::class)->findAll();
-        $folderIds = array_map(fn (FolderAccess $access): string => $access->getFolder()->getId(), $folderAccesses);
-        sort($folderIds);
-        $expectedFolderIds = [$invoices->getId(), $year->getId()];
-        sort($expectedFolderIds);
-
-        $this->assertSame($expectedFolderIds, $folderIds);
-        foreach ($folderAccesses as $folderAccess) {
-            $this->assertSame(FolderAccessType::FileAccessed, $folderAccess->getType());
-            $this->assertSame($viewer->getId(), $folderAccess->getUser()->getId());
-            $this->assertSame($file->getId(), $folderAccess->getFile()?->getId());
-        }
+        $activities = $this->em()->getRepository(Activity::class)->findAll();
+        $this->assertCount(1, $activities);
+        $this->assertSame(ActivityType::FileOpened, $activities[0]->getType());
+        $this->assertSame($viewer->getId(), $activities[0]->getUser()->getId());
+        $this->assertSame($file->getId(), $activities[0]->getItem()->getId());
     }
 
     /**
@@ -216,7 +205,7 @@ class WordProcessorProxyTest extends TestCase
             ->assertNotFound();
 
         Http::assertNothingSent();
-        $this->assertSame([], $this->em()->getRepository(FileAccess::class)->findAll());
+        $this->assertSame([], $this->em()->getRepository(Activity::class)->findAll());
     }
 
     public function test_a_file_that_is_not_a_word_document_is_refused(): void
@@ -244,7 +233,7 @@ class WordProcessorProxyTest extends TestCase
             ->assertJson(['message' => 'The file could not be fetched from storage.']);
 
         Http::assertSentCount(1);
-        $this->assertSame([], $this->em()->getRepository(FileAccess::class)->findAll());
+        $this->assertSame([], $this->em()->getRepository(Activity::class)->findAll());
     }
 
     public function test_an_import_body_that_is_not_json_is_refused(): void

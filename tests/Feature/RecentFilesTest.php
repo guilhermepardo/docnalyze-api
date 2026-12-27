@@ -2,9 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Entities\Activity;
+use App\Entities\ActivityType;
 use App\Entities\File;
-use App\Entities\FileAccess;
-use App\Entities\FileAccessType;
 use App\Entities\FileShare;
 use App\Entities\Folder;
 use App\Entities\User;
@@ -39,16 +39,17 @@ class RecentFilesTest extends TestCase
     }
 
     /**
-     * Persist an access and set its timestamp, which is otherwise the moment it is persisted.
+     * Persist an activity and set its timestamp, which is otherwise the moment it is persisted.
      */
-    private function recordAt(string $accessedAt, FileAccess $access): void
+    private function recordAt(string $accessedAt, Activity $activity): void
     {
-        $this->em()->persist($access);
+        $this->em()->persist($activity);
         $this->em()->flush();
-        $this->em()->createQuery('UPDATE '.FileAccess::class.' access SET access.accessedAt = :at WHERE access.id = :id')
+        $this->em()->createQuery('UPDATE '.Activity::class.' activity SET activity.occurredAt = :at WHERE activity.id = :id')
             ->setParameter('at', new DateTimeImmutable($accessedAt), 'datetime_immutable')
-            ->setParameter('id', $access->getId())
+            ->setParameter('id', $activity->getId())
             ->execute();
+        $this->em()->refresh($activity);
     }
 
     public function test_recent_files_require_a_token(): void
@@ -56,7 +57,7 @@ class RecentFilesTest extends TestCase
         $this->getJson('/api/files/recent')->assertUnauthorized();
     }
 
-    public function test_user_lists_the_files_they_opened_most_recent_first(): void
+    public function test_user_lists_opened_files_most_recent_first(): void
     {
         $user = $this->createUser();
         $other = $this->createUser('other@example.com');
@@ -65,6 +66,7 @@ class RecentFilesTest extends TestCase
         $contract = $this->createFile($user, 'contract', $invoices);
         $receipt = $this->createFile($user, 'receipt');
         $unopened = $this->createFile($user, 'unopened');
+        $this->em()->persist(new Activity(ActivityType::FileMoved, $user, $unopened));
         $openedByOtherOnly = $this->createFile($user, 'opened-by-other');
         $otherUsersFolder = new Folder($other, null, 'private');
         $this->em()->persist($otherUsersFolder);
@@ -72,12 +74,13 @@ class RecentFilesTest extends TestCase
         $this->em()->persist(new FileShare($shared, $user));
         $this->em()->flush();
 
-        $this->recordAt('2026-11-01 09:00:00', new FileAccess($contract, $user));
-        $this->recordAt('2026-11-03 09:00:00', new FileAccess($receipt, $user));
-        $this->recordAt('2026-11-04 09:00:00', new FileAccess($contract, $user));
-        $this->recordAt('2026-11-02 09:00:00', new FileAccess($shared, $user));
-        $this->recordAt('2026-11-05 09:00:00', new FileAccess($openedByOtherOnly, $other));
-        $this->recordAt('2026-11-06 09:00:00', new FileAccess($contract, $other));
+        $this->recordAt('2026-11-01 09:00:00', new Activity(ActivityType::FileOpened, $user, $contract));
+        $this->recordAt('2026-11-03 09:00:00', new Activity(ActivityType::FileOpened, $user, $receipt));
+        $this->recordAt('2026-11-04 09:00:00', new Activity(ActivityType::FileOpened, $user, $contract));
+        $this->recordAt('2026-11-02 09:00:00', new Activity(ActivityType::FileOpened, $user, $shared));
+        $this->recordAt('2026-11-05 09:00:00', new Activity(ActivityType::FileOpened, $other, $openedByOtherOnly));
+        $this->recordAt('2026-11-06 09:00:00', new Activity(ActivityType::FileOpened, $other, $contract));
+        $this->recordAt('2026-11-07 09:00:00', new Activity(ActivityType::FileOpened, $other, $shared));
         $this->em()->clear();
 
         $files = $this->withToken(auth('api')->login($user))
@@ -85,14 +88,14 @@ class RecentFilesTest extends TestCase
             ->assertOk()
             ->json('files');
 
-        $this->assertSame([$contract->getId(), $receipt->getId(), $shared->getId()], array_column($files, 'id'));
-        $this->assertSame(['2026-11-04T09:00:00+00:00', '2026-11-03T09:00:00+00:00', '2026-11-02T09:00:00+00:00'], array_column($files, 'last_accessed_at'));
+        $this->assertSame([$contract->getId(), $openedByOtherOnly->getId(), $receipt->getId(), $shared->getId()], array_column($files, 'id'));
+        $this->assertSame(['2026-11-06T09:00:00+00:00', '2026-11-05T09:00:00+00:00', '2026-11-03T09:00:00+00:00', '2026-11-02T09:00:00+00:00'], array_column($files, 'last_accessed_at'));
         $this->assertSame($invoices->getId(), $files[0]['folder_id']);
         $this->assertSame($user->getId(), $files[0]['owner']['id']);
-        $this->assertSame($other->getId(), $files[2]['owner']['id']);
-        $this->assertArrayNotHasKey('folder_id', $files[2], 'Another user\'s folder is not exposed.');
+        $this->assertSame($other->getId(), $files[3]['owner']['id']);
+        $this->assertArrayNotHasKey('folder_id', $files[3], 'Another user\'s folder is not exposed.');
         $this->assertSame('contract', $files[0]['upload_id']);
-        $this->assertArrayNotHasKey('upload_id', $files[2]);
+        $this->assertArrayNotHasKey('upload_id', $files[3]);
         foreach ($files as $file) {
             $this->assertArrayNotHasKey('secure_url', $file);
             $this->assertArrayNotHasKey('user_id', $file);
@@ -107,7 +110,7 @@ class RecentFilesTest extends TestCase
         $recipient = $this->createUser();
         $file = $this->createFile($owner, 'contract.docx', format: null);
         $this->em()->persist(new FileShare($file, $recipient));
-        $this->em()->persist(new FileAccess($file, $recipient));
+        $this->em()->persist(new Activity(ActivityType::FileOpened, $recipient, $file));
         $this->em()->flush();
 
         $this->withToken(auth('api')->login($recipient));
@@ -125,7 +128,7 @@ class RecentFilesTest extends TestCase
         $user = $this->createUser();
         $owner = $this->createUser('owner@example.com');
         $file = $this->createFile($owner, 'contract');
-        $this->recordAt('2026-11-01 09:00:00', new FileAccess($file, $user));
+        $this->recordAt('2026-11-01 09:00:00', new Activity(ActivityType::FileOpened, $user, $file));
 
         $this->withToken(auth('api')->login($user))
             ->getJson('/api/files/recent')
@@ -137,7 +140,7 @@ class RecentFilesTest extends TestCase
     {
         $user = $this->createUser();
         foreach (['a', 'b', 'c'] as $day => $name) {
-            $this->recordAt('2026-11-0'.($day + 1).' 09:00:00', new FileAccess($this->createFile($user, $name), $user));
+            $this->recordAt('2026-11-0'.($day + 1).' 09:00:00', new Activity(ActivityType::FileOpened, $user, $this->createFile($user, $name)));
         }
         $token = auth('api')->login($user);
 
@@ -169,7 +172,7 @@ class RecentFilesTest extends TestCase
 
         $day = 1;
         foreach ($files as $file) {
-            $this->recordAt('2026-11-0'.$day++.' 09:00:00', new FileAccess($file, $user));
+            $this->recordAt('2026-11-0'.$day++.' 09:00:00', new Activity(ActivityType::FileOpened, $user, $file));
         }
         $this->em()->clear();
 
@@ -195,7 +198,7 @@ class RecentFilesTest extends TestCase
     {
         $user = $this->createUser();
         for ($minute = 10; $minute < 31; $minute++) {
-            $this->recordAt("2026-11-01 09:{$minute}:00", new FileAccess($this->createFile($user, "file-{$minute}"), $user));
+            $this->recordAt("2026-11-01 09:{$minute}:00", new Activity(ActivityType::FileOpened, $user, $this->createFile($user, "file-{$minute}")));
         }
 
         $names = $this->recentFileNames($user);
@@ -289,7 +292,7 @@ class RecentFilesTest extends TestCase
     public function test_the_latest_action_is_the_one_reported(): void
     {
         [$owner, $recipient, $file] = $this->shareThroughTheApi();
-        $this->recordAt('2099-01-01 09:00:00', new FileAccess($this->em()->find(File::class, $file->getId()), $this->em()->find(User::class, $recipient->getId())));
+        $this->recordAt('2099-01-01 09:00:00', new Activity(ActivityType::FileOpened, $this->em()->find(User::class, $recipient->getId()), $this->em()->find(File::class, $file->getId())));
 
         $recipientsView = $this->onlyRecentFile($recipient);
         $this->assertSame('opened', $recipientsView['last_activity']['type']);
@@ -297,8 +300,33 @@ class RecentFilesTest extends TestCase
         $this->assertNull($recipientsView['last_activity']['shared_with']);
         $this->assertSame('2099-01-01T09:00:00+00:00', $recipientsView['last_accessed_at']);
 
-        // The recipient opening the file is not one of the owner's actions.
-        $this->assertSame('shared', $this->onlyRecentFile($owner)['last_activity']['type']);
+        $ownersView = $this->onlyRecentFile($owner);
+        $this->assertSame('opened', $ownersView['last_activity']['type']);
+        $this->assertSame('bob@example.com', $ownersView['last_activity']['user']['email']);
+    }
+
+    public function test_only_the_owner_sees_who_else_opened_a_file_but_everyone_with_access_sees_comments(): void
+    {
+        [$owner, $recipient, $file] = $this->shareThroughTheApi();
+        $other = $this->createUser('carl@example.com');
+        $file = $this->em()->find(File::class, $file->getId());
+        $this->em()->persist(new FileShare($file, $other));
+        $this->em()->flush();
+        $this->recordAt('2099-01-01 09:00:00', new Activity(ActivityType::FileOpened, $other, $file));
+
+        $this->assertSame($other->getId(), $this->onlyRecentFile($owner)['last_activity']['user']['id']);
+        $this->assertSame('shared', $this->onlyRecentFile($recipient)['last_activity']['type']);
+
+        $this->recordAt('2099-01-02 09:00:00', new Activity(ActivityType::FileCommented, $other, $file));
+
+        foreach ([$owner, $recipient, $other] as $user) {
+            $activity = $this->onlyRecentFile($user)['last_activity'];
+            $this->assertSame('commented', $activity['type']);
+            $this->assertSame($other->getId(), $activity['user']['id']);
+            $this->assertSame($user !== $recipient, array_key_exists('email', $activity['user']), 'Only the owner knows the emails of the others with access.');
+        }
+
+        $this->assertSame([], $this->recentFileNames($this->createUser('eve@example.com')));
     }
 
     public function test_removing_access_is_listed_for_the_owner_and_hides_the_file_from_the_recipient(): void
@@ -332,7 +360,7 @@ class RecentFilesTest extends TestCase
     {
         [$owner] = $this->shareThroughTheApi();
 
-        $this->assertCount(1, $this->em()->getRepository(FileAccess::class)->findBy(['type' => FileAccessType::Shared]));
+        $this->assertCount(1, $this->em()->getRepository(Activity::class)->findBy(['type' => ActivityType::FileShared]));
         $this->withToken(auth('api')->login($owner))
             ->getJson('/api/folders')
             ->assertOk()

@@ -29,7 +29,7 @@ API-only: every route goes in `routes/api.php` (served under `/api`), and every 
    - Put domain logic in `app/Services/<Area>` and keep the controller to the HTTP mapping. `FolderController` is the model: it calls `FolderService` and maps the service's exceptions in `handleFolderErrors()`.
    - Simple one-entity lookups through `EntityManagerInterface` are acceptable (`FileShareController`).
 4. **Authorization (no IDOR)**: every ID or path from the client is resolved *scoped to the authenticated user*:
-   - **Viewing a file** (owner or shared): `FileAccessService::findViewableFile($user, $fileId)`. It returns null for non-UUIDs, other users' files and revoked shares. When a file is opened, call `recordAccess($file, $user, $request)`.
+   - **Viewing a file** (owner or shared): `FileAccessService::findViewableFile($user, $fileId)`. It returns null for non-UUIDs, other users' files and revoked shares. When a file is opened, call `recordAccess($file, $user)`; record any other action with `ActivityService::record()`, before the `flush()` that saves it.
    - **Changing a file** (owner only): `findOneBy(['id' => $fileId, 'user' => $user])`, as in `FileController::findUsersFile()` and `FileShareController::findOwnFile()`.
    - **Folders**: `FolderService::find($user, $path)` / `get()`. Paths are relative to the user's root and are never trusted as full Cloudinary paths.
    - A missing resource and someone else's resource return the **same 404**. Never return a 403 that confirms the ID exists.

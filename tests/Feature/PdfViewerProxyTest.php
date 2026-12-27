@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Entities\Activity;
 use App\Entities\File;
-use App\Entities\FileAccess;
 use App\Entities\FileShare;
 use App\Entities\User;
 use App\Services\PdfViewer\PdfViewerDocuments;
@@ -167,7 +167,7 @@ class PdfViewerProxyTest extends TestCase
                 && str_contains($request->body(), '"options":{}');
         });
         $this->assertSame(['fileId' => $file->getId(), 'userId' => null], $this->documentEntry($hashId));
-        $this->assertCount(1, $this->em()->getRepository(FileAccess::class)->findBy(['file' => $file->getId(), 'user' => $user->getId()]));
+        $this->assertCount(1, $this->em()->getRepository(Activity::class)->findBy(['file' => $file->getId(), 'user' => $user->getId()]));
     }
 
     public function test_a_hash_id_sent_with_load_is_ignored(): void
@@ -258,7 +258,7 @@ class PdfViewerProxyTest extends TestCase
             ->assertStatus(422);
 
         $this->assertNull($this->documentEntry($stored[0]));
-        $this->assertSame([], $this->em()->getRepository(FileAccess::class)->findAll());
+        $this->assertSame([], $this->em()->getRepository(Activity::class)->findAll());
     }
 
     public function test_a_file_shared_with_the_user_can_be_loaded(): void
@@ -481,7 +481,7 @@ class PdfViewerProxyTest extends TestCase
         Http::assertSent(fn (Request $request): bool => str_starts_with($request->data()['document'], 'https://api.cloudinary.com/')
             && $request->data()['password'] === 'secret'
             && ! array_key_exists('hashId', $request->data()));
-        $this->assertSame([], $this->em()->getRepository(FileAccess::class)->findAll());
+        $this->assertSame([], $this->em()->getRepository(Activity::class)->findAll());
     }
 
     /**
@@ -522,7 +522,7 @@ class PdfViewerProxyTest extends TestCase
             ->assertNotFound();
 
         Http::assertNothingSent();
-        $this->assertSame([], $this->em()->getRepository(FileAccess::class)->findAll());
+        $this->assertSame([], $this->em()->getRepository(Activity::class)->findAll());
     }
 
     public function test_a_document_key_in_another_case_is_refused(): void
