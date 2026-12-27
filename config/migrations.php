@@ -27,7 +27,7 @@ return [
             | the migrations on disk haven't actually been run in the database.
             |
             */
-            'table_name'     => 'doctrine_migration_versions',
+            'table_name' => 'doctrine_migration_versions',
 
             /*
             |--------------------------------------------------------------------------
@@ -38,12 +38,15 @@ return [
             | exclude or limit to certain tables. The default will
             | filter all tables.
             |
+            | file_accesses and folder_accesses were replaced by activities: take them out of
+            | here to generate the migration that drops them.
+            |
             */
-            'schema_filter'    => '/^(?!(migrations|password_reset_tokens|sessions|cache|cache_locks|jobs|job_batches|failed_jobs)$).*$/'
+            'schema_filter' => '/^(?!(migrations|password_reset_tokens|sessions|cache|cache_locks|jobs|job_batches|failed_jobs|file_accesses|folder_accesses)$).*$/',
         ],
 
         'migrations_paths' => [
-            'Database\\DoctrineMigrations' => database_path('doctrine-migrations')
+            'Database\\DoctrineMigrations' => database_path('doctrine-migrations'),
         ],
 
         /*

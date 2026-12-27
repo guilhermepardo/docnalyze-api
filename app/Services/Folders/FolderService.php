@@ -4,16 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Folders;
 
+use App\Entities\Activity;
+use App\Entities\ActivityType;
 use App\Entities\File;
-use App\Entities\FileAccess;
-use App\Entities\FileAccessType;
 use App\Entities\Folder;
-use App\Entities\FolderAccess;
-use App\Entities\FolderAccessType;
 use App\Entities\User;
+use App\Services\Activities\ActivityService;
 use App\Services\Cloudinary\CloudinaryService;
 use App\Services\Cloudinary\FolderNotEmptyException;
-use Closure;
 use Cloudinary\Api\Exception\NotFound;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -32,6 +30,7 @@ class FolderService
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly CloudinaryService $cloudinary,
+        private readonly ActivityService $activities,
     ) {}
 
     public function find(User $user, string $path): ?Folder
@@ -71,8 +70,8 @@ class FolderService
      * The most recent interaction with each of these folders and files, keyed by their ID; items
      * nobody has interacted with yet are left out.
      *
-     * A file's interactions are it being opened or moved into a folder. A folder's are activity
-     * inside it (see {@see FolderAccess}) and the folder itself being moved into another folder.
+     * A file's interactions are it being opened, commented on or moved into a folder. A folder's are
+     * those with anything now inside it, at any depth, and the folder itself being moved into another folder.
      *
      * @param  list<Folder>  $folders
      * @param  list<File>  $files
@@ -80,95 +79,10 @@ class FolderService
      */
     public function lastInteractions(array $folders, array $files): array
     {
-        $candidates = [];
-
-        foreach ($this->latestFolderAccesses('folder', $folders) as $access) {
-            $candidates[] = [$access->getFolder()->getId(), $this->interactionFrom($access)];
-        }
-        foreach ($this->latestFolderAccesses('movedFolder', $folders) as $access) {
-            $candidates[] = [$access->getMovedFolder()?->getId(), $this->interactionFrom($access)];
-        }
-        foreach ($this->latestFolderAccesses('file', $files) as $access) {
-            $candidates[] = [$access->getFile()?->getId(), $this->interactionFrom($access)];
-        }
-        foreach ($this->latestFileAccesses($files) as $access) {
-            $candidates[] = [$access->getFile()->getId(), new LastInteraction(FolderAccessType::FileAccessed, $access->getAccessedAt(), $access->getUser(), $access->getFile())];
-        }
-
-        $latest = [];
-        foreach ($candidates as [$id, $interaction]) {
-            if ($id !== null && (! isset($latest[$id]) || $interaction->at > $latest[$id]->at)) {
-                $latest[$id] = $interaction;
-            }
-        }
-
-        return $latest;
-    }
-
-    private function interactionFrom(FolderAccess $access): LastInteraction
-    {
-        /** @var File|Folder $item */
-        $item = $access->getFile() ?? $access->getMovedFolder();
-
-        return new LastInteraction($access->getType(), $access->getAccessedAt(), $access->getUser(), $item);
-    }
-
-    /**
-     * For each of these entities, the folder access(es) at its latest `accessed_at`, joined to `$field`.
-     *
-     * @param  'folder'|'movedFolder'|'file'  $field
-     * @param  list<Folder>|list<File>  $entities
-     * @return list<FolderAccess>
-     */
-    private function latestFolderAccesses(string $field, array $entities): array
-    {
-        if ($entities === []) {
-            return [];
-        }
-
-        /** @var list<FolderAccess> */
-        return $this->em->createQuery(<<<DQL
-            SELECT access, user, file, movedFolder
-            FROM App\Entities\FolderAccess access
-            JOIN access.user user
-            LEFT JOIN access.file file
-            LEFT JOIN access.movedFolder movedFolder
-            WHERE access.{$field} IN (:entities)
-              AND access.accessedAt = (
-                SELECT MAX(latest.accessedAt) FROM App\Entities\FolderAccess latest WHERE latest.{$field} = access.{$field}
-              )
-            DQL)
-            ->setParameter('entities', $entities)
-            ->getResult();
-    }
-
-    /**
-     * For each of these files, the access(es) at its latest `accessed_at`.
-     *
-     * @param  list<File>  $files
-     * @return list<FileAccess>
-     */
-    private function latestFileAccesses(array $files): array
-    {
-        if ($files === []) {
-            return [];
-        }
-
-        /** @var list<FileAccess> */
-        return $this->em->createQuery(<<<'DQL'
-            SELECT access, user
-            FROM App\Entities\FileAccess access
-            JOIN access.user user
-            WHERE access.file IN (:files)
-              AND access.type = :opened
-              AND access.accessedAt = (
-                SELECT MAX(latest.accessedAt) FROM App\Entities\FileAccess latest WHERE latest.file = access.file AND latest.type = :opened
-              )
-            DQL)
-            ->setParameter('files', $files)
-            // Shares are file actions for Recent files only; this listing shows when files were opened.
-            ->setParameter('opened', FileAccessType::Opened)
-            ->getResult();
+        return array_map(
+            fn (Activity $activity): LastInteraction => new LastInteraction($activity),
+            $this->activities->latest($folders, $files, LastInteraction::TYPES),
+        );
     }
 
     /**
@@ -251,7 +165,7 @@ class FolderService
         $folder->moveTo($newParent, Str::afterLast($newPath, '/'));
 
         if ($newParent !== null && $newParent->getId() !== $oldParentId) {
-            $this->recordActivity($newParent, fn (Folder $pathFolder): FolderAccess => FolderAccess::folderMoved($pathFolder, $folder->getUser(), $folder));
+            $this->activities->record(ActivityType::FolderMoved, $folder->getUser(), $folder);
         }
 
         $this->em->flush();
@@ -276,7 +190,7 @@ class FolderService
         $file->placeIn($folder);
 
         if ($folder !== null) {
-            $this->recordActivity($folder, fn (Folder $pathFolder): FolderAccess => FolderAccess::fileMoved($pathFolder, $file->getUser(), $file));
+            $this->activities->record(ActivityType::FileMoved, $file->getUser(), $file);
         }
 
         $this->em->flush();
@@ -313,40 +227,6 @@ class FolderService
     {
         return $this->em->getRepository(Folder::class)->findOneBy(['parent' => $folder]) !== null
             || $this->em->getRepository(File::class)->findOneBy(['folder' => $folder]) !== null;
-    }
-
-    /**
-     * Persist activity in `$folder` and every folder above it; flushing is left to the caller.
-     *
-     * @param  Closure(Folder): FolderAccess  $activityIn  Builds the activity for one folder on the path.
-     */
-    public function recordActivity(Folder $folder, Closure $activityIn): void
-    {
-        foreach ($this->withAncestors($folder) as $pathFolder) {
-            $this->em->persist($activityIn($pathFolder));
-        }
-    }
-
-    /**
-     * The folder and every folder above it, e.g. "invoices/2026" and "invoices".
-     *
-     * @return list<Folder>
-     */
-    private function withAncestors(Folder $folder): array
-    {
-        $segments = explode('/', $folder->getPath());
-        $paths = array_map(fn (int $depth): string => implode('/', array_slice($segments, 0, $depth)), range(1, count($segments)));
-
-        /** @var list<Folder> */
-        return $this->em->createQueryBuilder()
-            ->select('folder')
-            ->from(Folder::class, 'folder')
-            ->where('folder.user = :user')
-            ->andWhere('folder.path IN (:paths)')
-            ->setParameter('user', $folder->getUser())
-            ->setParameter('paths', $paths)
-            ->getQuery()
-            ->getResult();
     }
 
     /**

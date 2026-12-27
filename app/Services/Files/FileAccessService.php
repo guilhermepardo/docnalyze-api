@@ -4,15 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Files;
 
+use App\Entities\ActivityType;
 use App\Entities\File;
-use App\Entities\FileAccess;
 use App\Entities\FileShare;
-use App\Entities\Folder;
-use App\Entities\FolderAccess;
 use App\Entities\User;
-use App\Services\Folders\FolderService;
+use App\Services\Activities\ActivityService;
 use Doctrine\ORM\EntityManagerInterface;
-use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
 /**
@@ -25,7 +22,7 @@ class FileAccessService
 
     public function __construct(
         private readonly EntityManagerInterface $em,
-        private readonly FolderService $folders,
+        private readonly ActivityService $activities,
     ) {}
 
     /**
@@ -42,17 +39,11 @@ class FileAccessService
     }
 
     /**
-     * Record the user's access to the file, and as activity in its folder and every folder above it.
+     * Record that the user opened the file.
      */
-    public function recordAccess(File $file, User $user, Request $request): void
+    public function recordAccess(File $file, User $user): void
     {
-        $user = $this->em->getReference(User::class, $user->getId());
-        $this->em->persist(new FileAccess($file, $user, $request->ip(), $request->userAgent()));
-
-        if ($file->getFolder() !== null) {
-            $this->folders->recordActivity($file->getFolder(), fn (Folder $pathFolder): FolderAccess => FolderAccess::fileAccessed($pathFolder, $user, $file));
-        }
-
+        $this->activities->record(ActivityType::FileOpened, $user, $file);
         $this->em->flush();
     }
 }

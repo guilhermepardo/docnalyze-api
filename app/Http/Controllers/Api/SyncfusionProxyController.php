@@ -174,7 +174,7 @@ abstract class SyncfusionProxyController extends Controller
             abort(response(['message' => 'The file could not be fetched from storage.'], 502));
         }
 
-        $fileAccess->recordAccess($file, $user, $request);
+        $fileAccess->recordAccess($file, $user);
 
         return $this->client()
             ->attach($field, $contents, $file->getFilenameWithExtension())
