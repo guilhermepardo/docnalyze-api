@@ -11,6 +11,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\ShareFileRequest;
 use App\Jobs\SendFileSharedEmail;
 use App\Services\Activities\ActivityService;
+use App\Services\Notifications\NotificationService;
 use App\Services\Users\ContactService;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -28,6 +29,7 @@ class FileShareController extends Controller
         private readonly EntityManagerInterface $em,
         private readonly ContactService $contacts,
         private readonly ActivityService $activities,
+        private readonly NotificationService $notifications,
     ) {}
 
     /**
@@ -73,12 +75,14 @@ class FileShareController extends Controller
             $this->activities->record(ActivityType::FileShared, $file->getUser(), $file, $recipient);
             // Sharing a file makes the two users contacts of each other (kept after unsharing).
             $this->contacts->connect($file->getUser(), $recipient);
+            $this->notifications->fileShared($file, $recipient);
             $this->em->flush();
         } catch (UniqueConstraintViolationException) {
             return response()->json(['message' => 'The file is already shared with this user.'], 409);
         }
 
         $this->notifyRecipient(new FileShareChanged($recipient->getId(), $file->getId(), FileShareChanged::ACTION_SHARED));
+        $this->notifications->broadcastChange([$recipient->getId()], $file);
         $this->emailRecipient(new SendFileSharedEmail($file->getId(), $recipient->getId()));
 
         return response()->json(['share' => $share], 201);
@@ -96,12 +100,15 @@ class FileShareController extends Controller
             return response()->json(['message' => 'Share not found.'], 404);
         }
 
-        $this->em->remove($share);
-        // Like sharing, removing access is a file action: it puts the file at the top of the owner's Recent files.
-        $this->activities->record(ActivityType::FileUnshared, $file->getUser(), $file, $share->getUser());
-        $this->em->flush();
+        $this->em->wrapInTransaction(function () use ($file, $share): void {
+            $this->em->remove($share);
+            // Like sharing, removing access is a file action: it puts the file at the top of the owner's Recent files.
+            $this->activities->record(ActivityType::FileUnshared, $file->getUser(), $file, $share->getUser());
+            $this->notifications->deleteForUser($file, $share->getUser());
+        });
 
         $this->notifyRecipient(new FileShareChanged($share->getUser()->getId(), $file->getId(), FileShareChanged::ACTION_UNSHARED));
+        $this->notifications->broadcastChange([$share->getUser()->getId()], $file);
 
         return response()->json(status: 204);
     }

@@ -7,6 +7,7 @@ use App\Entities\ActivityType;
 use App\Entities\File;
 use App\Entities\FileShare;
 use App\Entities\User;
+use App\Entities\UserNotification;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Files\MoveFileRequest;
 use App\Http\Requests\Files\RecentFilesRequest;
@@ -188,7 +189,7 @@ class FileController extends Controller
 
         $this->em->wrapInTransaction(function () use ($file): void {
             // The foreign keys cascade too, but not every connection enforces them (SQLite).
-            foreach ([FileShare::class, Activity::class] as $entity) {
+            foreach ([FileShare::class, Activity::class, UserNotification::class] as $entity) {
                 $this->em->createQuery("DELETE FROM {$entity} row WHERE row.file = :file")->setParameter('file', $file)->execute();
             }
             $this->comments->deleteAllOn($file);
