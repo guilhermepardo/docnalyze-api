@@ -73,6 +73,17 @@ return [
             'after_commit' => false,
         ],
 
+        // App\Jobs\IngestFile, which can take minutes: its own queue, so it never holds up the others, on the same Redis.
+        'ingestion' => [
+            'driver' => 'redis',
+            'connection' => env('REDIS_QUEUE_CONNECTION', 'queue'),
+            'queue' => 'ingestion',
+            // Longer than the job's timeout and lock, so a job is never started again while it is running.
+            'retry_after' => 720,
+            'block_for' => null,
+            'after_commit' => false,
+        ],
+
         'deferred' => [
             'driver' => 'deferred',
         ],

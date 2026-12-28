@@ -17,6 +17,7 @@ use App\Services\Cloudinary\CloudinaryService;
 use App\Services\Files\FileCommentService;
 use App\Services\Folders\FolderNotFoundException;
 use App\Services\Folders\FolderService;
+use App\Services\Rag\RagService;
 use Cloudinary\Api\Exception\NotFound;
 use Cloudinary\Api\Exception\RateLimited;
 use Doctrine\ORM\EntityManagerInterface;
@@ -32,6 +33,7 @@ class FileController extends Controller
         private readonly FolderService $folders,
         private readonly FileCommentService $comments,
         private readonly ActivityService $activities,
+        private readonly RagService $rag,
         private readonly EntityManagerInterface $em,
     ) {}
 
@@ -195,6 +197,7 @@ class FileController extends Controller
             $this->comments->deleteAllOn($file);
             $this->em->remove($file);
         });
+        $this->rag->queueDeletion($fileId);
 
         return response()->noContent();
     }

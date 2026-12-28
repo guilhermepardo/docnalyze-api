@@ -31,6 +31,12 @@ return [
         'url' => env('WORD_PROCESSOR_URL', 'http://localhost:6002'),
     ],
 
+    // docnalyze-rag, which indexes the files' text. Without a URL, files are not ingested.
+    'rag' => [
+        'url' => env('DOCNALYZE_RAG_URL'),
+        'token' => env('DOCNALYZE_RAG_TOKEN'),
+    ],
+
     'mailgun' => [
         'domain' => env('MAILGUN_DOMAIN'),
         'secret' => env('MAILGUN_SECRET'),

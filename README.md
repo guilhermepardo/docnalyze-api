@@ -146,6 +146,17 @@ Register from the frontend (or `POST /api/auth/register`). Users can only log in
 the default `MAIL_MAILER=log` no email is sent: the verification link is written to `storage/logs/laravel.log`.
 Open it in the browser.
 
+### 10. Index the files for search (optional)
+
+[docnalyze-rag](../docnalyze-rag) indexes the text of each upload. Set the same token in both projects
+(`DOCNALYZE_RAG_TOKEN` here, `API_TOKEN` there) and start it following its README. The `ingestion` workers of the dev
+container then index new uploads; for existing files, and for failed ones, run
+`docker compose exec app php artisan files:ingest`.
+
+Every 15 minutes the container's scheduler runs `files:requeue`, which queues again the files changed in the last 7 days
+whose job was lost, or that failed because docnalyze-rag was unavailable. In production, run Laravel's scheduler
+(`php artisan schedule:run` every minute) for it.
+
 ## Optional services
 
 - **Real emails**: set `MAIL_MAILER=mailgun`, `MAILGUN_DOMAIN`, `MAILGUN_SECRET` (and `MAILGUN_ENDPOINT=api.eu.mailgun.net`

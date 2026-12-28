@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Entities\File;
+use App\Entities\IngestionStatus;
 use App\Entities\User;
 use App\Events\FileUploadProcessed;
 use App\Http\Controllers\Controller;
@@ -10,6 +11,7 @@ use App\Http\Requests\Cloudinary\UploadNotificationRequest;
 use App\Jobs\DeleteRejectedUpload;
 use App\Services\Cloudinary\CloudinaryService;
 use App\Services\Folders\FolderService;
+use App\Services\Rag\RagService;
 use Doctrine\ORM\EntityManagerInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Bus;
@@ -35,6 +37,7 @@ class CloudinaryWebhookController extends Controller
         private readonly EntityManagerInterface $em,
         private readonly CloudinaryService $cloudinary,
         private readonly FolderService $folders,
+        private readonly RagService $rag,
     ) {}
 
     public function __invoke(UploadNotificationRequest $request): JsonResponse
@@ -67,6 +70,7 @@ class CloudinaryWebhookController extends Controller
             if (! $isNew) {
                 $this->em->remove($file);
                 $this->em->flush();
+                $this->rag->queueDeletion($file->getId());
             }
 
             $this->notifyUploader(FileUploadProcessed::rejected($user->getId(), $publicId, $violation));
@@ -95,6 +99,11 @@ class CloudinaryWebhookController extends Controller
         );
 
         $this->em->flush();
+
+        // If the queue is down the webhook fails, and Cloudinary's next delivery queues it: the file is still pending.
+        if ($file->getIngestionStatus() === IngestionStatus::Pending) {
+            $this->rag->queueIngestion($file);
+        }
 
         $this->notifyUploader(FileUploadProcessed::processed($file));
 

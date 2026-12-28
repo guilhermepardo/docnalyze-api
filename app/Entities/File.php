@@ -68,6 +68,14 @@ class File implements JsonSerializable
     #[ORM\Column(name: 'secure_url', type: Types::STRING, length: 2048)]
     private string $secureUrl;
 
+    /** Of the current version: uploading the file again makes it pending. */
+    #[ORM\Column(name: 'ingestion_status', type: Types::STRING, length: 16, enumType: IngestionStatus::class, options: ['default' => 'pending'])]
+    private IngestionStatus $ingestionStatus = IngestionStatus::Pending;
+
+    /** Why the ingestion failed. */
+    #[ORM\Column(name: 'ingestion_error', type: Types::STRING, length: 255, nullable: true)]
+    private ?string $ingestionError = null;
+
     #[ORM\Column(name: 'created_at', type: Types::DATETIME_IMMUTABLE)]
     private DateTimeImmutable $createdAt;
 
@@ -107,6 +115,11 @@ class File implements JsonSerializable
         int $version,
         string $secureUrl,
     ): void {
+        if (($this->version ?? null) !== $version) {
+            $this->ingestionStatus = IngestionStatus::Pending;
+            $this->ingestionError = null;
+        }
+
         $this->publicId = $publicId;
         $this->resourceType = $resourceType;
         $this->deliveryType = $deliveryType;
@@ -199,6 +212,16 @@ class File implements JsonSerializable
     public function getSecureUrl(): string
     {
         return $this->secureUrl;
+    }
+
+    public function getIngestionStatus(): IngestionStatus
+    {
+        return $this->ingestionStatus;
+    }
+
+    public function getIngestionError(): ?string
+    {
+        return $this->ingestionError;
     }
 
     public function getCreatedAt(): DateTimeImmutable
