@@ -207,6 +207,19 @@ class AuthTest extends TestCase
         $this->assertNotSame($token, $newToken);
     }
 
+    public function test_a_refreshed_token_is_accepted_only_during_the_grace_period(): void
+    {
+        $token = auth('api')->login($this->createUser());
+        $this->withToken($token)->postJson('/api/auth/refresh')->assertOk();
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->getJson('/api/auth/me')->assertOk();
+
+        $this->travel(config('jwt.blacklist_grace_period') + 1)->seconds();
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->getJson('/api/auth/me')->assertUnauthorized();
+    }
+
     public function test_logout_invalidates_the_token(): void
     {
         $token = auth('api')->login($this->createUser());

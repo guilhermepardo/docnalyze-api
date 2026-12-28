@@ -137,7 +137,8 @@ class AuthController extends Controller
 
     public function logout(): JsonResponse
     {
-        $this->guard()->logout();
+        // Forever, so that the blacklist's grace period, meant for refreshes, does not apply.
+        $this->guard()->logout(true);
 
         return response()->json(status: 204);
     }
