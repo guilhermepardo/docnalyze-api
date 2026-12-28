@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\FileCommentController;
 use App\Http\Controllers\Api\FileController;
 use App\Http\Controllers\Api\FileShareController;
 use App\Http\Controllers\Api\FolderController;
+use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PdfViewerProxyController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\WordProcessorProxyController;
@@ -60,6 +61,13 @@ Route::prefix('users')->name('users.')->middleware('auth:api')->group(function (
     // Throttled to limit probing which emails are registered.
     Route::get('/', [UserController::class, 'search'])->middleware('throttle:60,1')->name('search');
     Route::get('contacts', [UserController::class, 'contacts'])->name('contacts');
+});
+
+// What the user is told about files they can open: shared with them, or commented on by others.
+Route::prefix('notifications')->name('notifications.')->middleware('auth:api')->group(function () {
+    Route::get('/', [NotificationController::class, 'index'])->name('index');
+    Route::post('read', [NotificationController::class, 'readAll'])->middleware('throttle:60,1')->name('read-all');
+    Route::patch('{notificationId}/read', [NotificationController::class, 'read'])->whereUuid('notificationId')->middleware('throttle:60,1')->name('read');
 });
 
 // Syncfusion PDF Viewer client's serviceUrl; each {action} (Load, RenderPdfPages, ...) is forwarded to the PDF Viewer server.

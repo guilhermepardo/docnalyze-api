@@ -11,7 +11,9 @@ use App\Entities\FileAnnotationType;
 use App\Entities\FileComment;
 use App\Entities\FileShare;
 use App\Entities\User;
+use App\Entities\UserNotification;
 use App\Services\Activities\ActivityService;
+use App\Services\Notifications\NotificationService;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -25,6 +27,7 @@ class FileCommentService
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly ActivityService $activities,
+        private readonly NotificationService $notifications,
     ) {}
 
     /**
@@ -109,7 +112,8 @@ class FileCommentService
     }
 
     /**
-     * Save a comment or reply, with its annotation, if any, and record that its author commented on the file.
+     * Save a comment or reply, with its annotation, if any, record that its author commented on the file, and notify
+     * everyone else who can open it.
      *
      * @param  ?array{viewer_id: string, type: FileAnnotationType, page_index: int, bounds: list<array{x: float, y: float, width: float, height: float}>, text: string, style: array<string, string|int|float>}  $annotation
      * @param  ?FileComment  $parent  The main comment it replies to, on the same file.
@@ -120,6 +124,8 @@ class FileCommentService
         $comment = new FileComment($file, $author, $body, $parent);
         $this->em->persist($comment);
         $this->activities->record(ActivityType::FileCommented, $author, $file);
+        $userIdsWithAccess = $this->userIdsWithAccess($file);
+        $this->notifications->fileCommented($comment, $userIdsWithAccess);
 
         $saved = $annotation === null ? null : new FileAnnotation(
             $comment,
@@ -137,7 +143,7 @@ class FileCommentService
 
         $this->em->flush();
 
-        return $this->present($comment, $author, $this->userIdsWithAccess($file), $saved);
+        return $this->present($comment, $author, $userIdsWithAccess, $saved);
     }
 
     public function canEdit(FileComment $comment, User $user): bool
@@ -181,7 +187,8 @@ class FileCommentService
     }
 
     /**
-     * Delete a comment or reply, with its annotation, and every reply to it with theirs, whoever wrote them.
+     * Delete a comment or reply, with its annotation, and every reply to it with theirs, whoever wrote them. The
+     * notifications of them go too.
      */
     public function delete(FileComment $comment): void
     {
@@ -190,6 +197,7 @@ class FileCommentService
         // The foreign keys cascade too, but not every connection enforces them (SQLite).
         $this->em->wrapInTransaction(function () use ($comment, $replies): void {
             foreach ([
+                UserNotification::class." row WHERE row.comment = :comment OR row.comment IN {$replies}",
                 FileAnnotation::class." row WHERE row.comment = :comment OR row.comment IN {$replies}",
                 FileComment::class.' row WHERE row.parent = :comment',
                 FileComment::class.' row WHERE row.id = :comment',

@@ -13,7 +13,7 @@ Everything runs in Docker: you don't need PHP, Composer or MySQL on your machine
 | Service | Container | Port | What it does |
 |---|---|---|---|
 | `app` | `docnalyze-api` | 8000, 8090 | The API (8000), the Reverb WebSocket server (8090) and the queue workers, run from this folder |
-| `mysql` | `docnalyze-mysql` | 3306 | MySQL 8.4: users, files, folders, shares, comments |
+| `mysql` | `docnalyze-mysql` | 3306 | MySQL 8.4: users, files, folders, shares, comments, notifications |
 | `redis` | `docnalyze-redis` | 6379 | Cache, the PDF viewer's open documents, and Reverb's pub/sub |
 | `redis-queue` | `docnalyze-redis-queue` | 6380 | Queued jobs (e.g. the email sent when a file is shared) |
 | `pdfviewer` | `docnalyze-pdfviewer` | 6001 | Syncfusion PDF Viewer server, reached only through `/api/pdfviewer` |

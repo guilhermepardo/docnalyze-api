@@ -13,6 +13,7 @@ use App\Http\Requests\Comments\StoreCommentRequest;
 use App\Http\Requests\Comments\UpdateCommentRequest;
 use App\Services\Files\FileAccessService;
 use App\Services\Files\FileCommentService;
+use App\Services\Notifications\NotificationService;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -28,6 +29,7 @@ class FileCommentController extends Controller
     public function __construct(
         private readonly FileAccessService $fileAccess,
         private readonly FileCommentService $comments,
+        private readonly NotificationService $notifications,
     ) {}
 
     /**
@@ -67,6 +69,10 @@ class FileCommentController extends Controller
         }
 
         $this->notifyOthers($file, $comment['id'], $parentId);
+        $this->notifications->broadcastChange(
+            array_values(array_diff($this->comments->userIdsWithAccess($file), [$this->user()->getId()])),
+            $file,
+        );
 
         return response()->json(['comment' => $comment], 201);
     }
@@ -98,6 +104,8 @@ class FileCommentController extends Controller
         $parentId = $comment->getParent()?->getId();
         $this->comments->delete($comment);
         $this->notifyOthers($file, $commentId, $parentId);
+        // Including the user: they may have been notified of the comment, or of the replies to it.
+        $this->notifications->broadcastChange($this->comments->userIdsWithAccess($file), $file);
 
         return response()->noContent();
     }

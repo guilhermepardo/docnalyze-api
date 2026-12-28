@@ -78,6 +78,11 @@ class FileComment implements JsonSerializable
         return $this->author;
     }
 
+    public function getBody(): string
+    {
+        return $this->body;
+    }
+
     public function getParent(): ?self
     {
         return $this->parent;
