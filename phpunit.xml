@@ -30,6 +30,9 @@
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
+        <!-- `server`, because Laravel reads $_SERVER first and the dev container sets this variable there: with `env`, the
+             tests would queue jobs for the real docnalyze-rag. -->
+        <server name="DOCNALYZE_RAG_URL" value=""/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>

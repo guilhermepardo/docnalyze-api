@@ -1,6 +1,6 @@
-# Every published port is bound to all interfaces (0.0.0.0), so the services can be reached from outside this VM
-# (e.g. its Windows host over the Hyper-V Default Switch), not only through localhost. None of them should be
-# reachable from anywhere less trusted: the Syncfusion servers have no authentication of their own (the API's
+# Every published port except redis-queue's is bound to all interfaces (0.0.0.0), so the services can be reached from
+# outside this VM (e.g. its Windows host over the Hyper-V Default Switch), not only through localhost. None of them
+# should be reachable from anywhere less trusted: the Syncfusion servers have no authentication of their own (the API's
 # authenticated proxy is meant to be their only client), Redis has no password, and MySQL and phpMyAdmin hold every
 # user's data. Inside the network the containers reach each other by service name, not through these ports.
 services:
@@ -70,6 +70,7 @@ services:
   # evicts keys when the PDF viewer's documents fill it. This one writes every change to an append-only file
   # (fsync each second, so at most about a second of jobs can be lost on a crash) and refuses new writes when full
   # instead of evicting jobs.
+  # Published on localhost only: the workers run the jobs they find in it, so whoever can write to it can run code.
   redis-queue:
     image: redis:7.4-alpine
     container_name: docnalyze-redis-queue
@@ -85,7 +86,7 @@ services:
       - --maxmemory-policy
       - noeviction
     ports:
-      - "0.0.0.0:${FORWARD_REDIS_QUEUE_PORT:-6380}:6379"
+      - "127.0.0.1:${FORWARD_REDIS_QUEUE_PORT:-6380}:6379"
     volumes:
       - redis-queue-data:/data
     healthcheck:
@@ -130,6 +131,8 @@ services:
       REDIS_QUEUE_PORT: 6379
       PDFVIEWER_URL: http://pdfviewer
       WORD_PROCESSOR_URL: http://word-processor
+      # docnalyze-rag's container, which joins this network.
+      DOCNALYZE_RAG_URL: "${DOCNALYZE_RAG_CONTAINER_URL-http://docnalyze-rag:8100}"
       REVERB_SERVER_HOST: 0.0.0.0
       REVERB_SERVER_PORT: 8080
       REVERB_HOST: 127.0.0.1

@@ -9,8 +9,10 @@ use App\Http\Controllers\Api\FileShareController;
 use App\Http\Controllers\Api\FolderController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PdfViewerProxyController;
+use App\Http\Controllers\Api\RagFileController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\WordProcessorProxyController;
+use App\Http\Middleware\AuthenticateRag;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => response()->json([
@@ -37,6 +39,12 @@ Route::prefix('auth')->name('auth.')->group(function () {
 
 // Cloudinary upload webhook: authenticated by its signature (see UploadNotificationRequest), not a JWT.
 Route::post('upload', CloudinaryWebhookController::class)->name('cloudinary.upload');
+
+// Called by docnalyze-rag, with the token both services share instead of a JWT.
+Route::prefix('rag/files')->name('rag.files.')->middleware(AuthenticateRag::class)->group(function () {
+    Route::get('{fileId}/download-url', [RagFileController::class, 'downloadUrl'])->whereUuid('fileId')->name('download-url');
+    Route::post('{fileId}/ingestion', [RagFileController::class, 'reportIngestion'])->whereUuid('fileId')->name('ingestion');
+});
 
 Route::prefix('files')->name('files.')->middleware('auth:api')->group(function () {
     Route::post('upload-signature', [FileController::class, 'uploadSignature'])->middleware('throttle:30,1')->name('upload-signature');
