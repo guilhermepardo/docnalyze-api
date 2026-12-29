@@ -11,14 +11,14 @@ use App\Services\Cloudinary\CloudinaryService;
 use Cloudinary\Cloudinary;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Psr7\Response as PsrResponse;
-use Illuminate\Contracts\Queue\Job;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
-use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Concerns\RefreshDoctrineSchema;
@@ -92,39 +92,80 @@ class FileIngestionTest extends TestCase
         ], content: $body);
     }
 
-    private function runJob(IngestFile $job): void
+    private function setStatus(File $file, IngestionStatus $status, ?string $error = null): void
     {
-        $this->app->call([$job, 'handle']);
+        $this->em()->createQuery('UPDATE '.File::class.' file SET file.ingestionStatus = :status, file.ingestionError = :error WHERE file.id = :id')
+            ->execute(['status' => $status->value, 'error' => $error, 'id' => $file->getId()]);
     }
 
-    public function test_an_upload_and_each_new_version_are_queued_but_a_redelivery_of_an_indexed_one_is_not(): void
+    /**
+     * docnalyze-rag, with chunks of these files.
+     *
+     * @param  list<string>  $indexed
+     */
+    private function fakeRag(array $indexed = []): void
+    {
+        Http::fake([
+            'rag.test/ingest' => Http::response(['queued' => 1], 202),
+            'rag.test/files' => Http::response(['file_ids' => $indexed]),
+            'rag.test/files/*' => Http::response('', 204),
+        ]);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function sentFileIds(): array
+    {
+        return Http::recorded(fn (Request $request): bool => $request->url() === 'http://rag.test/ingest')
+            ->flatMap(fn (array $call): array => $call[0]['file_ids'])->all();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function deletedFileIds(): array
+    {
+        return Http::recorded(fn (Request $request): bool => $request->method() === 'DELETE')
+            ->map(fn (array $call): string => basename($call[0]->url()))->values()->all();
+    }
+
+    public function test_an_upload_is_queued_but_a_redelivery_of_an_indexed_one_is_not(): void
     {
         $user = $this->createUser();
 
         $this->sendWebhook($user)->assertCreated();
-        Queue::assertPushed(IngestFile::class, fn (IngestFile $job): bool => $job->version === self::VERSION && $job->connection === 'ingestion');
-
         $file = $this->em()->getRepository(File::class)->findOneBy(['assetId' => 'asset-1']);
-        Http::fake(['rag.test/*' => Http::response(['status' => 'indexed', 'chunks' => 3])]);
-        $this->runJob(new IngestFile($file->getId(), self::VERSION));
+        Queue::assertPushed(IngestFile::class, fn (IngestFile $job): bool => $job->fileId === $file->getId() && $job->connection === null);
+
+        $this->setStatus($file, IngestionStatus::Indexed);
         $this->em()->clear();
-
         $this->sendWebhook($user)->assertOk();
-        Queue::assertPushedTimes(IngestFile::class, 1);
 
-        $this->sendWebhook($user, self::VERSION + 1)->assertOk();
-        Queue::assertPushedTimes(IngestFile::class, 2);
-        $this->assertSame(IngestionStatus::Pending, $this->reload($file)->getIngestionStatus());
+        Queue::assertPushedTimes(IngestFile::class, 1);
     }
 
-    public function test_nothing_is_queued_without_the_service_address(): void
+    public function test_nothing_is_queued_or_sent_without_the_service_address(): void
     {
         config(['services.rag.url' => '']);
         $user = $this->createUser();
 
         $this->sendWebhook($user)->assertCreated();
+        $this->artisan('files:sync')->assertSuccessful();
+        $this->artisan('files:ingest')->assertFailed();
 
         Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
+
+    public function test_an_upload_is_saved_when_the_queue_is_down(): void
+    {
+        Queue::shouldReceive('connection')->andThrow(new RuntimeException('Connection refused'));
+
+        $this->sendWebhook($this->createUser())->assertCreated();
+
+        $file = $this->em()->getRepository(File::class)->findOneBy(['assetId' => 'asset-1']);
+        $this->assertSame(IngestionStatus::Pending, $file->getIngestionStatus());
     }
 
     public function test_deleted_and_rejected_files_have_their_chunks_deleted(): void
@@ -140,169 +181,106 @@ class FileIngestionTest extends TestCase
         Queue::assertPushed(DeleteFileChunks::class, fn (DeleteFileChunks $job): bool => $job->fileId === $rejected);
     }
 
-    #[DataProvider('results')]
-    public function test_the_result_is_saved(int $httpStatus, array $body, IngestionStatus $status, ?string $error): void
+    public function test_the_jobs_call_the_service(): void
     {
-        $file = $this->createFile();
-        Http::fake(['rag.test/*' => Http::response($body, $httpStatus)]);
+        $this->fakeRag();
 
-        $this->runJob(new IngestFile($file->getId(), self::VERSION));
+        $this->app->call([new IngestFile('file-1'), 'handle']);
+        $this->app->call([new DeleteFileChunks('file-2'), 'handle']);
 
-        Http::assertSent(fn (Request $request): bool => $request->url() === 'http://rag.test/ingest'
-            && $request->hasHeader('Authorization', 'Bearer rag-token')
-            && $request['file_id'] === $file->getId()
-            && $request['version'] === self::VERSION
-            && str_starts_with($request['url'], 'https://api.cloudinary.com/'));
-        $file = $this->reload($file);
-        $this->assertSame($status, $file->getIngestionStatus());
-        $this->assertSame($error, $file->getIngestionError());
+        Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer rag-token'));
+        $this->assertSame(['file-1'], $this->sentFileIds());
+        $this->assertSame(['file-2'], $this->deletedFileIds());
+    }
+
+    #[DataProvider('jobs')]
+    public function test_a_job_fails_when_the_service_refuses(string $job): void
+    {
+        Http::fake(['rag.test/*' => Http::response(['message' => 'The queue is unavailable.'], 503)]);
+
+        $this->expectException(RequestException::class);
+
+        $this->app->call([new $job('file-1'), 'handle']);
     }
 
     /**
-     * @return array<string, array{int, array<string, mixed>, IngestionStatus, ?string}>
+     * @return array<string, array{class-string}>
      */
-    public static function results(): array
+    public static function jobs(): array
     {
-        return [
-            'indexed' => [200, ['status' => 'indexed', 'chunks' => 3], IngestionStatus::Indexed, null],
-            'no text' => [200, ['status' => 'no_text', 'chunks' => 0], IngestionStatus::NoText, null],
-            'rejected' => [422, ['message' => 'The PDF could not be read.'], IngestionStatus::Failed, 'The PDF could not be read.'],
-            'outdated' => [409, ['message' => 'Newer.'], IngestionStatus::Pending, null],
-        ];
+        return ['ingest' => [IngestFile::class], 'delete' => [DeleteFileChunks::class]];
     }
 
-    public function test_a_used_up_quota_releases_the_job_until_it_resets(): void
-    {
-        $file = $this->createFile();
-        Http::fake(['rag.test/*' => Http::response(['message' => 'Used up.'], 503, ['Retry-After' => '3600'])]);
-        $queueJob = Mockery::mock(Job::class);
-        $queueJob->shouldReceive('release')->once()->with(3600);
-
-        $this->runJob((new IngestFile($file->getId(), self::VERSION))->setJob($queueJob));
-
-        $this->assertSame(IngestionStatus::Pending, $this->reload($file)->getIngestionStatus());
-    }
-
-    #[DataProvider('errors')]
-    public function test_other_errors_are_thrown_to_be_retried(int $httpStatus, array $body): void
-    {
-        $file = $this->createFile();
-        Http::fake(['rag.test/*' => Http::response($body, $httpStatus)]);
-
-        $this->expectException(RuntimeException::class);
-
-        $this->runJob(new IngestFile($file->getId(), self::VERSION));
-    }
-
-    /**
-     * @return array<string, array{int, array<string, mixed>}>
-     */
-    public static function errors(): array
-    {
-        return [
-            'unavailable' => [503, ['message' => 'Unavailable.']],
-            'wrong token' => [401, ['detail' => 'Unauthenticated.']],
-            'a request it does not understand' => [422, ['detail' => [['msg' => 'Field required']]]],
-        ];
-    }
-
-    public function test_a_job_that_gives_up_marks_only_its_own_version_as_failed(): void
-    {
-        $file = $this->createFile();
-
-        (new IngestFile($file->getId(), self::VERSION - 1))->failed(null);
-        $this->assertSame(IngestionStatus::Pending, $this->reload($file)->getIngestionStatus());
-
-        (new IngestFile($file->getId(), self::VERSION))->failed(null);
-        $this->assertSame(IngestionStatus::Failed, $this->reload($file)->getIngestionStatus());
-    }
-
-    public function test_deleted_outdated_and_already_indexed_files_are_not_sent(): void
-    {
-        $file = $this->createFile();
-        Http::fake(['rag.test/*' => Http::response(['status' => 'indexed', 'chunks' => 1])]);
-
-        $this->runJob(new IngestFile((string) Str::uuid7(), self::VERSION));
-        $this->runJob(new IngestFile($file->getId(), self::VERSION - 1));
-        Http::assertNothingSent();
-
-        $this->runJob(new IngestFile($file->getId(), self::VERSION));
-        $this->runJob(new IngestFile($file->getId(), self::VERSION));
-        Http::assertSentCount(1);
-    }
-
-    public function test_the_delete_job_calls_the_service_and_throws_when_it_fails(): void
-    {
-        $id = (string) Str::uuid7();
-        Http::fakeSequence('rag.test/*')->push('', 204)->push('', 503);
-
-        $this->app->call([new DeleteFileChunks($id), 'handle']);
-        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE' && $request->url() === 'http://rag.test/files/'.$id);
-
-        $this->expectException(RuntimeException::class);
-        $this->app->call([new DeleteFileChunks($id), 'handle']);
-    }
-
-    public function test_the_command_queues_pending_and_failed_files_and_all_of_them_on_request(): void
+    public function test_the_sync_sends_pending_files_and_deletes_chunks_of_files_that_are_gone(): void
     {
         $user = $this->createUser();
-        $this->createFile($user);
+        $pending = $this->createFile($user);
+        $indexed = $this->createFile($user);
+        $failed = $this->createFile($user);
+        $this->setStatus($indexed, IngestionStatus::Indexed);
+        $this->setStatus($failed, IngestionStatus::Failed, 'Damaged.');
+        $gone = (string) Str::uuid7();
+        $this->fakeRag([$indexed->getId(), $gone, $pending->getId()]);
+
+        $this->artisan('files:sync')->expectsOutput('1 pending files sent, chunks of 1 deleted files removed.')->assertSuccessful();
+
+        $this->assertSame([$pending->getId()], $this->sentFileIds());
+        $this->assertSame([$gone], $this->deletedFileIds());
+        $this->assertSame(IngestionStatus::Failed, $this->reload($failed)->getIngestionStatus());
+    }
+
+    public function test_a_file_uploaded_during_the_sync_keeps_its_chunks(): void
+    {
+        $user = $this->createUser();
+        $new = null;
+        Http::fake([
+            'rag.test/ingest' => Http::response(['queued' => 1], 202),
+            'rag.test/files' => function () use ($user, &$new) {
+                $new = $this->createFile($user);
+
+                return Http::response(['file_ids' => [$new->getId()]]);
+            },
+        ]);
+
+        $this->artisan('files:sync')->assertSuccessful();
+
+        $this->assertSame([$new->getId()], $this->sentFileIds());
+        $this->assertSame([], $this->deletedFileIds());
+    }
+
+    public function test_the_sync_changes_nothing_while_the_service_is_down(): void
+    {
+        $file = $this->createFile();
+        Http::fake(['rag.test/*' => Http::response(['message' => 'The database is unavailable.'], 503)]);
+
+        $this->artisan('files:sync')->assertFailed();
+
+        Http::assertSentCount(1);
+        $this->assertSame(IngestionStatus::Pending, $this->reload($file)->getIngestionStatus());
+    }
+
+    public function test_the_sync_runs_every_five_minutes(): void
+    {
+        $event = collect($this->app->make(Schedule::class)->events())->first(fn ($event): bool => str_contains((string) $event->command, 'files:sync'));
+
+        $this->assertSame('*/5 * * * *', $event?->expression);
+    }
+
+    public function test_the_command_sends_failed_files_again_and_all_of_them_on_request(): void
+    {
+        $user = $this->createUser();
         $failed = $this->createFile($user);
         $indexed = $this->createFile($user);
-        (new IngestFile($failed->getId(), self::VERSION))->failed(null);
-        Http::fake(['rag.test/*' => Http::response(['status' => 'indexed', 'chunks' => 1])]);
-        $this->runJob(new IngestFile($indexed->getId(), self::VERSION));
+        $this->setStatus($failed, IngestionStatus::Failed, 'Gave up.');
+        $this->setStatus($indexed, IngestionStatus::Indexed);
+        $this->fakeRag();
 
-        $this->artisan('files:ingest')->expectsOutput('2 files queued.')->assertSuccessful();
-        Queue::assertPushedTimes(IngestFile::class, 2);
+        $this->artisan('files:ingest')->assertSuccessful();
+        $this->assertSame([$failed->getId()], $this->sentFileIds());
+        $this->assertNull($this->reload($failed)->getIngestionError());
+        $this->assertSame(IngestionStatus::Indexed, $this->reload($indexed)->getIngestionStatus());
 
-        $this->artisan('files:ingest --all')->expectsOutput('3 files queued.')->assertSuccessful();
-        Queue::assertPushedTimes(IngestFile::class, 5);
-    }
-
-    public function test_the_scheduled_check_queues_only_lost_and_unavailable_files(): void
-    {
-        $user = $this->createUser();
-        $lost = $this->createFile($user);
-        $unavailable = $this->createFile($user);
-        $damaged = $this->createFile($user);
-        $indexed = $this->createFile($user);
-        $old = $this->createFile($user);
-        (new IngestFile($unavailable->getId(), self::VERSION))->failed(null);
-        Http::fakeSequence('rag.test/*')->push(['message' => 'The PDF could not be read.'], 422)->push(['status' => 'indexed', 'chunks' => 1]);
-        $this->runJob(new IngestFile($damaged->getId(), self::VERSION));
-        $this->runJob(new IngestFile($indexed->getId(), self::VERSION));
-        $this->em()->createQuery('UPDATE '.File::class.' file SET file.updatedAt = :date WHERE file.id = :id')
-            ->execute(['date' => now()->subDays(8)->toDateTimeString(), 'id' => $old->getId()]);
-        $this->em()->clear();
-
-        $this->artisan('files:requeue')->expectsOutput('2 files queued again.')->assertSuccessful();
-
-        $queued = Queue::pushed(IngestFile::class)->map(fn (IngestFile $job): string => $job->fileId)->all();
-        $this->assertEqualsCanonicalizing([$lost->getId(), $unavailable->getId()], $queued);
-        $this->assertSame(IngestionStatus::Pending, $this->reload($unavailable)->getIngestionStatus());
-        $this->assertSame(IngestionStatus::Failed, $this->reload($damaged)->getIngestionStatus());
-
-        // Their jobs are now in the queue.
-        $this->artisan('files:requeue')->expectsOutput('0 files queued again.')->assertSuccessful();
-        Queue::assertPushedTimes(IngestFile::class, 2);
-    }
-
-    public function test_the_scheduled_check_queues_a_new_version_when_only_an_older_one_is_in_the_queue(): void
-    {
-        $file = $this->createFile(version: self::VERSION + 1);
-        Queue::connection('ingestion')->push(new IngestFile($file->getId(), self::VERSION));
-
-        $this->artisan('files:requeue')->expectsOutput('1 files queued again.')->assertSuccessful();
-    }
-
-    public function test_the_scheduled_check_does_nothing_without_the_service_address(): void
-    {
-        config(['services.rag.url' => '']);
-        $this->createFile();
-
-        $this->artisan('files:requeue')->assertSuccessful();
-
-        Queue::assertNothingPushed();
+        $this->artisan('files:ingest --all')->assertSuccessful();
+        $this->assertEqualsCanonicalizing([$failed->getId(), $failed->getId(), $indexed->getId()], $this->sentFileIds());
     }
 }

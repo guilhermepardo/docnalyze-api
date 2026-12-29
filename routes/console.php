@@ -8,4 +8,5 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('files:requeue')->everyFifteenMinutes();
+// The lock expires after 10 minutes, in case a sync dies without releasing it.
+Schedule::command('files:sync')->everyFiveMinutes()->withoutOverlapping(10);

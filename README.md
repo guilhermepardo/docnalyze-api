@@ -15,12 +15,12 @@ Everything runs in Docker: you don't need PHP, Composer or MySQL on your machine
 | `app` | `docnalyze-api` | 8000, 8090 | The API (8000), the Reverb WebSocket server (8090) and the queue workers, run from this folder |
 | `mysql` | `docnalyze-mysql` | 3306 | MySQL 8.4: users, files, folders, shares, comments, notifications |
 | `redis` | `docnalyze-redis` | 6379 | Cache, the PDF viewer's open documents, and Reverb's pub/sub |
-| `redis-queue` | `docnalyze-redis-queue` | 6380 | Queued jobs (e.g. the email sent when a file is shared) |
+| `redis-queue` | `docnalyze-redis-queue` | 6380 (localhost only) | Queued jobs (e.g. the email sent when a file is shared) |
 | `pdfviewer` | `docnalyze-pdfviewer` | 6001 | Syncfusion PDF Viewer server, reached only through `/api/pdfviewer` |
 | `word-processor` | `docnalyze-word-processor` | 6002 | Syncfusion Word Processor server, reached only through `/api/word-processor` |
 | `phpmyadmin` | `docnalyze-phpmyadmin` | 8080 | Optional database UI: `docker compose --profile tools up -d` |
 
-> **Every port is published on all interfaces (`0.0.0.0`)**, so the stack can be reached from outside the machine
+> **Every port except `redis-queue`'s is published on all interfaces (`0.0.0.0`)**, so the stack can be reached from outside the machine
 > (e.g. from the host of a VM). Redis has no password and the Syncfusion servers have no authentication, so only
 > run it on a network you trust, and never expose these ports to the internet.
 
@@ -149,13 +149,15 @@ Open it in the browser.
 ### 10. Index the files for search (optional)
 
 [docnalyze-rag](../docnalyze-rag) indexes the text of each upload. Set the same token in both projects
-(`DOCNALYZE_RAG_TOKEN` here, `API_TOKEN` there) and start it following its README. The `ingestion` workers of the dev
-container then index new uploads; for existing files, and for failed ones, run
-`docker compose exec app php artisan files:ingest`.
+(`DOCNALYZE_RAG_TOKEN` here, `API_TOKEN` there) and start it following its README. Each upload is then sent to it, and
+it reports back when the file is indexed.
 
-Every 15 minutes the container's scheduler runs `files:requeue`, which queues again the files changed in the last 7 days
-whose job was lost, or that failed because docnalyze-rag was unavailable. In production, run Laravel's scheduler
-(`php artisan schedule:run` every minute) for it.
+Every 5 minutes the container's scheduler runs `files:sync`, which sends again the files that are still pending and
+deletes the chunks of files that no longer exist, so both services agree again after either was down. It also sends the
+files that existed before. In production, run Laravel's scheduler (`php artisan schedule:run` every minute) for it.
+
+A file that could not be indexed is marked as failed and left alone. To try those again, run
+`docker compose exec app php artisan files:ingest` (`--all` indexes every file again).
 
 ## Optional services
 

@@ -9,7 +9,7 @@ namespace App\Entities;
  */
 enum IngestionStatus: string
 {
-    /** Waiting for its queued job, or being indexed by it. */
+    /** Waiting for docnalyze-rag, or being indexed by it. `files:sync` sends it again until it reports a result. */
     case Pending = 'pending';
 
     case Indexed = 'indexed';

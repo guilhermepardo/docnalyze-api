@@ -100,7 +100,7 @@ class CloudinaryWebhookController extends Controller
 
         $this->em->flush();
 
-        // If the queue is down the webhook fails, and Cloudinary's next delivery queues it: the file is still pending.
+        // Not when Cloudinary delivers the webhook of an indexed file again.
         if ($file->getIngestionStatus() === IngestionStatus::Pending) {
             $this->rag->queueIngestion($file);
         }

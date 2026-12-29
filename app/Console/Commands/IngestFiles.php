@@ -11,7 +11,7 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 
 #[Signature('files:ingest {--all : Also index again the files that are already indexed or have no text}')]
-#[Description('Queue the ingestion of the files that are pending or failed')]
+#[Description('Make the failed files pending again, and send every pending file to docnalyze-rag')]
 class IngestFiles extends Command
 {
     public function handle(EntityManagerInterface $em, RagService $rag): int
@@ -27,15 +27,6 @@ class IngestFiles extends Command
             ->setParameter('statuses', array_column($this->option('all') ? IngestionStatus::cases() : [IngestionStatus::Failed], 'value'))
             ->execute();
 
-        $em->clear();
-        $files = $em->getRepository(File::class)->findBy(['ingestionStatus' => IngestionStatus::Pending]);
-
-        foreach ($files as $file) {
-            $rag->queueIngestion($file);
-        }
-
-        $this->info(count($files).' files queued.');
-
-        return self::SUCCESS;
+        return $this->call(SyncFiles::class);
     }
 }
