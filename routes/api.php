@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CloudinaryWebhookController;
+use App\Http\Controllers\Api\ConversationController;
 use App\Http\Controllers\Api\EmailVerificationController;
 use App\Http\Controllers\Api\FileCommentController;
 use App\Http\Controllers\Api\FileController;
@@ -76,6 +77,14 @@ Route::prefix('notifications')->name('notifications.')->middleware('auth:api')->
     Route::get('/', [NotificationController::class, 'index'])->name('index');
     Route::post('read', [NotificationController::class, 'readAll'])->middleware('throttle:60,1')->name('read-all');
     Route::patch('{notificationId}/read', [NotificationController::class, 'read'])->whereUuid('notificationId')->middleware('throttle:60,1')->name('read');
+});
+
+// The user's chats. A conversation is created with its first message.
+Route::prefix('conversations')->name('conversations.')->middleware('auth:api')->group(function () {
+    Route::get('/', [ConversationController::class, 'index'])->name('index');
+    Route::post('/', [ConversationController::class, 'store'])->middleware('throttle:30,1')->name('store');
+    Route::get('{conversationId}', [ConversationController::class, 'show'])->whereUuid('conversationId')->name('show');
+    Route::post('{conversationId}/messages', [ConversationController::class, 'sendMessage'])->whereUuid('conversationId')->middleware('throttle:30,1')->name('messages.store');
 });
 
 // Syncfusion PDF Viewer client's serviceUrl; each {action} (Load, RenderPdfPages, ...) is forwarded to the PDF Viewer server.
